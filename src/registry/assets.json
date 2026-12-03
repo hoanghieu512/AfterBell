@@ -1,0 +1,47 @@
+{
+  "underlyingAssets": [
+    { "id": "AAPL", "symbol": "AAPL", "name": "Apple Inc.", "assetType": "stock", "currency": "USD", "rwaId": 3 },
+    { "id": "NVDA", "symbol": "NVDA", "name": "Nvidia Corp", "assetType": "stock", "currency": "USD", "rwaId": 2 }
+  ],
+  "listings": [
+    {
+      "id": "AAPLx",
+      "underlyingAssetId": "AAPL",
+      "issuer": "Backed Assets",
+      "tokenSymbol": "AAPLx",
+      "tokenName": "Apple xStock",
+      "chain": "solana",
+      "mint": "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp",
+      "cmcCryptoId": 36994,
+      "verificationSource": "CMC cryptocurrency info id 36994; issuer product page",
+      "verifiedAt": "2026-12-03",
+      "isEligible": true
+    },
+    {
+      "id": "NVDAx",
+      "underlyingAssetId": "NVDA",
+      "issuer": "Backed Assets",
+      "tokenSymbol": "NVDAx",
+      "tokenName": "NVIDIA xStock",
+      "chain": "solana",
+      "mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "cmcCryptoId": 36992,
+      "verificationSource": "CMC cryptocurrency info id 36992",
+      "verifiedAt": "2026-12-03",
+      "isEligible": true
+    },
+    {
+      "id": "NVDAon",
+      "underlyingAssetId": "NVDA",
+      "issuer": "Ondo Assets",
+      "tokenSymbol": "NVDAon",
+      "tokenName": "NVIDIA Tokenized Stock (Ondo)",
+      "chain": "solana",
+      "mint": "gEGtLTPNQ7jcg25zTetkbmF7teoDLcrfTnQfmn2ondo",
+      "cmcCryptoId": 38093,
+      "verificationSource": "CMC cryptocurrency info id 38093; issuer GitHub constants",
+      "verifiedAt": "2026-12-03",
+      "isEligible": true
+    }
+  ]
+}

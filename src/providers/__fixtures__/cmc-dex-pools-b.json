@@ -1,0 +1,10 @@
+{
+ "meta": {
+  "name": "cmc-dex-pools-b",
+  "url": "https://pro-api.coinmarketcap.com/v1/dex/token/pools?network_slug=solana&contract_address=XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp",
+  "status": 500,
+  "ms": 944,
+  "fetchedAt": "2026-12-03T15:46:52Z"
+ },
+ "body": "{\"status\":{\"timestamp\":\"2026-12-03T15:46:52.580Z\",\"error_code\":\"500\",\"error_message\":\"The system is busy, please try again later!\",\"elapsed\":178,\"credit_count\":0}}"
+}

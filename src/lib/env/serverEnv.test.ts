@@ -9,14 +9,16 @@ describe("readServerEnv", () => {
   });
 
   it("returns null for whitespace-only keys", () => {
-    const env = readServerEnv({ CMC_API_KEY: "   ", JUPITER_API_KEY: "\t\n" });
+    const env = readServerEnv({ CMC_API_KEY: "   ", JUPITER_API_KEY: "\t\n", FINNHUB_API_KEY: " " });
     expect(env.cmcApiKey).toBeNull();
     expect(env.jupiterApiKey).toBeNull();
+    expect(env.finnhubApiKey).toBeNull();
   });
 
   it("keeps a set key trimmed", () => {
-    const env = readServerEnv({ CMC_API_KEY: "  sample-value  " });
+    const env = readServerEnv({ CMC_API_KEY: "  sample-value  ", FINNHUB_API_KEY: " sample-fh " });
     expect(env.cmcApiKey).toBe("sample-value");
+    expect(env.finnhubApiKey).toBe("sample-fh");
   });
 
   it("normalizes CMC_DATA_MODE", () => {
@@ -33,6 +35,7 @@ describe("describeEnv", () => {
     const env = readServerEnv({
       CMC_API_KEY: sample,
       JUPITER_API_KEY: sample,
+      FINNHUB_API_KEY: sample,
       CMC_DATA_MODE: "live",
     });
     const described = describeEnv(env);
@@ -40,6 +43,7 @@ describe("describeEnv", () => {
     expect(described).toEqual({
       cmcApiKey: "set",
       jupiterApiKey: "set",
+      finnhubApiKey: "set",
       cmcDataMode: "live",
     });
   });
@@ -48,6 +52,7 @@ describe("describeEnv", () => {
     expect(describeEnv(readServerEnv({}))).toEqual({
       cmcApiKey: "missing",
       jupiterApiKey: "missing",
+      finnhubApiKey: "missing",
       cmcDataMode: "auto",
     });
   });

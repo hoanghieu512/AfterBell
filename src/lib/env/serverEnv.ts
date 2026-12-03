@@ -3,6 +3,7 @@
 export type ServerEnv = {
   cmcApiKey: string | null;
   jupiterApiKey: string | null;
+  finnhubApiKey: string | null;
   cmcDataMode: "auto" | "live" | "snapshot";
 };
 
@@ -26,6 +27,7 @@ export function readServerEnv(
   return {
     cmcApiKey: cleanString(source["CMC_API_KEY"]),
     jupiterApiKey: cleanString(source["JUPITER_API_KEY"]),
+    finnhubApiKey: cleanString(source["FINNHUB_API_KEY"]),
     cmcDataMode: parseMode(source["CMC_DATA_MODE"]),
   };
 }
@@ -34,6 +36,7 @@ export function describeEnv(env: ServerEnv): Record<string, "set" | "missing" | 
   return {
     cmcApiKey: env.cmcApiKey === null ? "missing" : "set",
     jupiterApiKey: env.jupiterApiKey === null ? "missing" : "set",
+    finnhubApiKey: env.finnhubApiKey === null ? "missing" : "set",
     cmcDataMode: env.cmcDataMode,
   };
 }

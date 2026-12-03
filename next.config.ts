@@ -18,6 +18,8 @@ if (typeof externalEnvDir === "string" && externalEnvDir.trim() !== "") {
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // Ship recorded CMC snapshots with the API routes (read at runtime from data/snapshots).
+  outputFileTracingIncludes: { "/api/**": ["./data/snapshots/**/*"] },
 };
 
 export default nextConfig;

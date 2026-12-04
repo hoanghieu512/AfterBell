@@ -111,7 +111,7 @@ describe("premium and discount thresholds", () => {
     expect(s?.code).toBe("PREMIUM");
     expect(s?.severity).toBe("warning");
     expect(s?.threshold).toBe(1.0);
-    expect(s?.message).toBe("+1.00% vs Live TradFi");
+    expect(s?.message).toBe("+1.00% vs Live TradFi, beyond the ±1% warning threshold");
   });
   it("stays at warning just below the premium critical threshold", () => {
     expect(premiumOf(102.99).signals[0]?.severity).toBe("warning");
@@ -148,7 +148,7 @@ describe("premium and discount thresholds", () => {
   it("names the last close basis in the message", () => {
     const report = evaluateRisk(afterHours({ onchainPrice: onchain(101.2) }));
     expect(report.premiumBasis).toBe("LAST_OFFICIAL_CLOSE");
-    expect(report.signals[0]?.message).toBe("+1.20% vs Last Close");
+    expect(report.signals[0]?.message).toBe("+1.20% vs Last Close, beyond the ±1% warning threshold");
   });
 });
 
@@ -393,7 +393,7 @@ describe("pool selection", () => {
     expect(report.signals.some((x) => x.code === "THIN_LIQUIDITY")).toBe(false);
     expect(report.volumeLiquidityRatio).toBeNull();
   });
-  it("takes low activity from the chosen pool only", () => {
+  it("evaluates low activity on total volume, not on the chosen pool only", () => {
     const report = evaluateRisk(
       base({
         pools: [
@@ -404,6 +404,98 @@ describe("pool selection", () => {
     );
     expect(codes(base({ pools: [pool({ liquidityUsd: 300_000, volume24hUsd: 1 })] }))).toContain("LOW_ACTIVITY");
     expect(report.signals).toEqual([]);
+  });
+});
+
+describe("signal messages", () => {
+  it("formats a critical discount message", () => {
+    const report = evaluateRisk(
+      afterHours({ referencePrice: price({ priceUsd: 100, priceType: "LAST_OFFICIAL_CLOSE", sourceTimestamp: LAST_CLOSE.toISOString() }), onchainPrice: onchain(95.71) }),
+    );
+    const s = report.signals.find((x) => x.code === "DISCOUNT");
+    expect(s?.severity).toBe("critical");
+    expect(s?.message).toBe("-4.29% vs Last Close, beyond the ±3% critical threshold");
+  });
+  it("formats a critical premium and a fractional threshold", () => {
+    const t = { ...DEFAULT_THRESHOLDS, premiumPct: { warning: 0.25, critical: 1.5 } };
+    const warn = evaluateRisk(base({ onchainPrice: onchain(100.3) }), t).signals[0];
+    expect(warn?.message).toBe("+0.30% vs Live TradFi, beyond the ±0.25% warning threshold");
+    const crit = evaluateRisk(base({ onchainPrice: onchain(102) }), t).signals[0];
+    expect(crit?.message).toBe("+2.00% vs Live TradFi, beyond the ±1.5% critical threshold");
+  });
+  it("formats a critical thin liquidity message", () => {
+    const s = evaluateRisk(base({ pools: [pool({ liquidityUsd: 21_105 })] })).signals.find(
+      (x) => x.code === "THIN_LIQUIDITY",
+    );
+    expect(s?.message).toBe("Top pool liquidity $21.1K is below the $50K critical threshold");
+  });
+  it("formats a warning thin liquidity message", () => {
+    const s = evaluateRisk(base({ pools: [pool({ liquidityUsd: 100_000 })] })).signals.find(
+      (x) => x.code === "THIN_LIQUIDITY",
+    );
+    expect(s?.message).toBe("Top pool liquidity $100K is below the $250K warning threshold");
+  });
+  it("formats a low activity message", () => {
+    const s = evaluateRisk(base({ pools: [pool({ volume24hUsd: 2 })] })).signals.find(
+      (x) => x.code === "LOW_ACTIVITY",
+    );
+    expect(s?.message).toBe("24h volume across all pools $2 is below the $10K warning threshold");
+  });
+});
+
+describe("low activity across pools", () => {
+  const lowActivity = (r: ReturnType<typeof evaluateRisk>) => r.signals.find((x) => x.code === "LOW_ACTIVITY");
+
+  it("sums volume over pools including null liquidity and ignores null volume", () => {
+    const report = evaluateRisk(
+      base({
+        pools: [
+          pool({ poolAddress: "a", liquidityUsd: 21_105, volume24hUsd: 0 }),
+          pool({ poolAddress: "b", liquidityUsd: null, volume24hUsd: 24_800 }),
+          pool({ poolAddress: "c", liquidityUsd: 1_000, volume24hUsd: null }),
+        ],
+      }),
+    );
+    expect(lowActivity(report)).toBeUndefined();
+  });
+  it("fires when the sum is below the threshold", () => {
+    const report = evaluateRisk(
+      base({
+        pools: [
+          pool({ poolAddress: "a", liquidityUsd: 1_000_000, volume24hUsd: 4_000 }),
+          pool({ poolAddress: "b", liquidityUsd: null, volume24hUsd: 5_000 }),
+        ],
+      }),
+    );
+    const s = lowActivity(report);
+    expect(s?.severity).toBe("warning");
+    expect(s?.metricValue).toBe(9_000);
+    expect(s?.threshold).toBe(10_000);
+    expect(s?.message).toBe("24h volume across all pools $9K is below the $10K warning threshold");
+  });
+  it("does not fire when no pool has a numeric volume", () => {
+    const report = evaluateRisk(
+      base({ pools: [pool({ volume24hUsd: null }), pool({ poolAddress: "b", volume24hUsd: Number.NaN })] }),
+    );
+    expect(lowActivity(report)).toBeUndefined();
+  });
+  it("ignores negative volumes", () => {
+    const report = evaluateRisk(base({ pools: [pool({ volume24hUsd: -5 })] }));
+    expect(lowActivity(report)).toBeUndefined();
+  });
+  it("is evaluated when no pool has liquidity", () => {
+    const report = evaluateRisk(
+      base({
+        pools: [
+          pool({ poolAddress: "a", liquidityUsd: null, volume24hUsd: 100 }),
+          pool({ poolAddress: "b", liquidityUsd: null, volume24hUsd: 200 }),
+        ],
+      }),
+    );
+    const sigCodes = report.signals.map((s) => s.code);
+    expect(sigCodes).toContain("INSUFFICIENT_DATA");
+    expect(sigCodes).toContain("LOW_ACTIVITY");
+    expect(lowActivity(report)?.metricValue).toBe(300);
   });
 });
 

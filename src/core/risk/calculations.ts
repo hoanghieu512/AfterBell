@@ -16,6 +16,23 @@ export function volumeLiquidityRatio(volume: number | null, liquidity: number | 
   return volume / liquidity;
 }
 
+/** Formats a USD amount compactly: $950, $21.1K, $2.54M, $1.20B. Negative or non-finite input gives "N/A". */
+export function formatUsdCompact(n: number): string {
+  if (typeof n !== "number" || !Number.isFinite(n) || n < 0) return "N/A";
+  const whole = Math.round(n);
+  if (whole < 1000) return `$${whole}`;
+  const thousands = Math.round((n / 1e3) * 10) / 10;
+  if (thousands < 1000) return `$${thousands.toFixed(1).replace(/\.0$/, "")}K`;
+  const millions = Math.round((n / 1e6) * 100) / 100;
+  if (n < 1e9 && millions < 1000) return `$${millions.toFixed(2)}M`;
+  return `$${(n / 1e9).toFixed(2)}B`;
+}
+
+/** Formats a percent threshold with up to two decimals and no trailing zeros: 3, 1.5, 0.25. */
+export function formatThresholdPct(n: number): string {
+  return String(Number(n.toFixed(2)));
+}
+
 /** Returns the age in seconds of a timestamp at `now`. Null if unparseable; future timestamps clamp to 0. */
 export function ageSeconds(sourceTimestamp: string | null, now: Date): number | null {
   if (sourceTimestamp === null) return null;

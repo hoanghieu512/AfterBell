@@ -9,7 +9,13 @@ import type {
   RiskState,
 } from "../models";
 import type { ReferencePolicy, SessionPhase } from "../session/marketSession";
-import { ageSeconds, premiumPct as calcPremiumPct, volumeLiquidityRatio as calcRatio } from "./calculations";
+import {
+  ageSeconds,
+  formatThresholdPct,
+  formatUsdCompact,
+  premiumPct as calcPremiumPct,
+  volumeLiquidityRatio as calcRatio,
+} from "./calculations";
 import { DEFAULT_THRESHOLDS, type RiskThresholds } from "./thresholds";
 
 /** A last close counts as the latest one if it is stamped no earlier than this long before the close. */
@@ -142,6 +148,16 @@ function pickPool(pools: PoolSnapshot[]): PoolSnapshot | null {
   return best;
 }
 
+/** Sums volume24hUsd over all pools with a finite value >= 0. Null when no pool has one. */
+function sumVolume24hUsd(pools: PoolSnapshot[]): number | null {
+  let total: number | null = null;
+  for (const pool of pools) {
+    const v = pool.volume24hUsd;
+    if (isNum(v) && v >= 0) total = (total ?? 0) + v;
+  }
+  return total;
+}
+
 /** Evaluates premium, freshness, liquidity, activity and quote impact into an explainable report. */
 export function evaluateRisk(
   input: RiskInput,
@@ -194,12 +210,15 @@ export function evaluateRisk(
     if (abs >= t.premiumPct.warning) {
       const critical = abs >= t.premiumPct.critical;
       const sign = premium >= 0 ? "+" : "-";
+      const fired = critical ? t.premiumPct.critical : t.premiumPct.warning;
       signals.push({
         code: premium >= 0 ? "PREMIUM" : "DISCOUNT",
         severity: critical ? "critical" : "warning",
-        message: `${sign}${abs.toFixed(2)}% vs ${basisLabel(basis)}`,
+        message: `${sign}${abs.toFixed(2)}% vs ${basisLabel(basis)}, beyond the ±${formatThresholdPct(fired)}% ${
+          critical ? "critical" : "warning"
+        } threshold`,
         metricValue: premium,
-        threshold: critical ? t.premiumPct.critical : t.premiumPct.warning,
+        threshold: fired,
       });
     }
   }
@@ -220,23 +239,28 @@ export function evaluateRisk(
       signals.push({
         code: "THIN_LIQUIDITY",
         severity: critical ? "critical" : "warning",
-        message: `pool liquidity ${Math.round(liquidity)} USD is below ${
-          critical ? t.liquidityUsd.critical : t.liquidityUsd.warning
-        } USD`,
+        message: `Top pool liquidity ${formatUsdCompact(liquidity)} is below the ${formatUsdCompact(
+          critical ? t.liquidityUsd.critical : t.liquidityUsd.warning,
+        )} ${critical ? "critical" : "warning"} threshold`,
         metricValue: liquidity,
         threshold: critical ? t.liquidityUsd.critical : t.liquidityUsd.warning,
       });
     }
-    if (isNum(pool.volume24hUsd) && pool.volume24hUsd < t.lowActivityVolume24hUsd) {
-      signals.push({
-        code: "LOW_ACTIVITY",
-        severity: "warning",
-        message: `24h volume ${Math.round(pool.volume24hUsd)} USD is below ${t.lowActivityVolume24hUsd} USD`,
-        metricValue: pool.volume24hUsd,
-        threshold: t.lowActivityVolume24hUsd,
-      });
-    }
     ratio = calcRatio(pool.volume24hUsd, pool.liquidityUsd);
+  }
+
+  // Activity: total 24h volume across all pools, independent of liquidity.
+  const totalVolume24hUsd = sumVolume24hUsd(input.pools);
+  if (totalVolume24hUsd !== null && totalVolume24hUsd < t.lowActivityVolume24hUsd) {
+    signals.push({
+      code: "LOW_ACTIVITY",
+      severity: "warning",
+      message: `24h volume across all pools ${formatUsdCompact(totalVolume24hUsd)} is below the ${formatUsdCompact(
+        t.lowActivityVolume24hUsd,
+      )} warning threshold`,
+      metricValue: totalVolume24hUsd,
+      threshold: t.lowActivityVolume24hUsd,
+    });
   }
 
   // Quote.

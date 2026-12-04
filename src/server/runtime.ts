@@ -31,8 +31,14 @@ const cache = createCachingFetch(
   { ttlMsFor },
 );
 const snapshots = createFileSnapshotStore(path.join(process.cwd(), "data", "snapshots", "cmc"));
+const finnhubSnapshots = createFileSnapshotStore(path.join(process.cwd(), "data", "snapshots", "finnhub"));
 
-type Providers = { env: ServerEnv; cmc: CmcClient; finnhub: FinnhubReferenceProvider };
+type Providers = {
+  env: ServerEnv;
+  cmc: CmcClient;
+  finnhub: FinnhubReferenceProvider;
+  cmcReplay: CmcClient;
+};
 let providers: Providers | null = null;
 
 /** Reads the environment and returns providers; they are rebuilt only when a relevant variable changed. */
@@ -55,7 +61,17 @@ function getProviders(): Providers {
       fetchImpl: cache.fetch,
       snapshots,
     }),
-    finnhub: createFinnhubReferenceProvider({ apiKey: env.finnhubApiKey, fetchImpl: cache.fetch }),
+    finnhub: createFinnhubReferenceProvider({
+      apiKey: env.finnhubApiKey,
+      fetchImpl: cache.fetch,
+      snapshots: finnhubSnapshots,
+    }),
+    cmcReplay: createCmcClient({
+      apiKey: env.cmcApiKey,
+      mode: "snapshot",
+      fetchImpl: cache.fetch,
+      snapshots,
+    }),
   };
   return providers;
 }

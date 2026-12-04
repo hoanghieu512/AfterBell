@@ -25,10 +25,12 @@ All responses are sent with `Cache-Control: no-store`. Upstream calls go through
 
 Live CoinMarketCap Startup-tier access ends at submission close (09 Dec 2026 23:59 UTC). To keep the app working during judging, capture real API responses beforehand and ship them with the app.
 
-1. Put `CMC_API_KEY` in the `.env` file inside your secrets folder.
+1. Put `CMC_API_KEY` and `FINNHUB_API_KEY` in the `.env` file inside your secrets folder.
 2. Run `AFTERBELL_ENV_DIR=/path/to/secrets-folder node scripts/capture-snapshots.ts` from the repository root.
-3. The script writes one file per request to `data/snapshots/cmc/`. A file is written only for HTTP 200 with CMC error code 0, and the key is redacted from the body. An existing file is kept when a call fails.
+3. The script writes one file per CMC request to `data/snapshots/cmc/` and one Finnhub quote per underlying asset to `data/snapshots/finnhub/`. A CMC file is written only for HTTP 200 with CMC error code 0. A Finnhub file is written only for HTTP 200 with a numeric `c` and `t` above 0. Keys are redacted from the bodies. An existing file is kept when a call fails. Without `FINNHUB_API_KEY` the Finnhub part is skipped and the script exits with code 2.
 4. Commit the files. `next.config.ts` includes `data/snapshots` in the bundle of the API routes.
+
+When any CMC response comes from a recorded snapshot, the app switches to replay. All CMC calls are then served from the recorded set, Finnhub quotes come from the recorded files, and the market session and the risk signals are evaluated as of the capture time instead of the current time. Premiums and signals therefore reflect the moment of capture rather than a page of stale-data warnings. The API response carries `replay`, `evaluatedAt` and `evaluatedSession`, and the UI labels the page with a notice that names the capture time. `session` and `generatedAt` keep describing the live moment.
 
 `CMC_DATA_MODE` controls where CoinMarketCap data comes from:
 

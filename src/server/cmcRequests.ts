@@ -68,3 +68,34 @@ export function toRecordedSnapshot(call: CapturedCall): RecordedResponse | null 
     body: redact(call.body, call.apiKey),
   };
 }
+
+/** Returns true when the body parses to an object with a finite numeric `c > 0` and `t > 0`. */
+function hasValidFinnhubQuote(body: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (typeof parsed !== "object" || parsed === null) return false;
+    const { c, t } = parsed as { c?: unknown; t?: unknown };
+    return typeof c === "number" && Number.isFinite(c) && c > 0 && typeof t === "number" && Number.isFinite(t) && t > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Turns a captured Finnhub quote into a recorded snapshot with the key redacted everywhere,
+ * or null when the call must not be written (HTTP status other than 200, or `c` or `t` missing or not above 0).
+ */
+export function toRecordedFinnhubQuote(call: CapturedCall): RecordedResponse | null {
+  if (call.status !== 200) return null;
+  if (!hasValidFinnhubQuote(call.body)) return null;
+  return {
+    meta: {
+      name: call.name,
+      url: redact(call.url, call.apiKey),
+      status: call.status,
+      fetchedAt: call.fetchedAt,
+      ms: call.ms,
+    },
+    body: redact(call.body, call.apiKey),
+  };
+}

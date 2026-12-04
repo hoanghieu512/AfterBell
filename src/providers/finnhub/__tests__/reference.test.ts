@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import aaplJson from "../../__fixtures__/finnhub-aapl.json";
 import type { FetchLike } from "../../types";
+import { createMemorySnapshotStore, snapshotKey, type RecordedResponse } from "../../snapshots";
 import { createFinnhubReferenceProvider } from "../reference";
 
 const SAMPLE_KEY = "fake-finnhub-key-0000";
@@ -95,6 +96,77 @@ describe("createFinnhubReferenceProvider", () => {
     const snap = await provider.getReferencePrice("AAPL", { phase: "REGULAR" });
     expect(snap.priceType).toBe("UNAVAILABLE");
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  describe("getRecordedReferencePrice", () => {
+    const key = snapshotKey("/api/v1/quote", { symbol: "AAPL" });
+    const recordedAt = "2026-12-03T16:21:35Z";
+    const storeWith = (entry: RecordedResponse) => createMemorySnapshotStore({ [key]: entry });
+    const recorded = (status: number, body: string): RecordedResponse => ({
+      meta: { url: "https://finnhub.io/api/v1/quote?symbol=AAPL", status, fetchedAt: recordedAt },
+      body,
+    });
+
+    it("maps the recorded quote exactly like the live path for the same body and phase", async () => {
+      for (const phase of ["REGULAR", "AFTER_HOURS", "PRE_MARKET", "UNKNOWN"] as const) {
+        const live = await createFinnhubReferenceProvider({
+          apiKey: SAMPLE_KEY,
+          fetchImpl: fakeFetch(200, aaplJson.body),
+          now: () => new Date(recordedAt),
+        }).getReferencePrice("AAPL", { phase });
+        const replayed = await createFinnhubReferenceProvider({
+          apiKey: null,
+          fetchImpl: fakeFetch(500, ""),
+          snapshots: storeWith(recorded(200, aaplJson.body)),
+        }).getRecordedReferencePrice("AAPL", { phase });
+        expect(replayed).toEqual({ ...live, dataMode: "RECORDED_SNAPSHOT", fetchedAt: recordedAt });
+        expect(replayed.fetchedAt).toBe(recordedAt);
+      }
+    });
+
+    it("returns UNAVAILABLE with RECORDED_SNAPSHOT when the file is missing", async () => {
+      const provider = createFinnhubReferenceProvider({
+        apiKey: null,
+        fetchImpl: fakeFetch(500, ""),
+        snapshots: createMemorySnapshotStore({}),
+        now: () => NOW,
+      });
+      const snap = await provider.getRecordedReferencePrice("AAPL", { phase: "REGULAR" });
+      expect(snap).toMatchObject({
+        priceUsd: null,
+        priceType: "UNAVAILABLE",
+        dataMode: "RECORDED_SNAPSHOT",
+        fetchedAt: NOW.toISOString(),
+      });
+    });
+
+    it("returns UNAVAILABLE with RECORDED_SNAPSHOT when no store is configured", async () => {
+      const provider = createFinnhubReferenceProvider({ apiKey: null, fetchImpl: fakeFetch(500, ""), now: () => NOW });
+      const snap = await provider.getRecordedReferencePrice("AAPL", { phase: "REGULAR" });
+      expect(snap).toMatchObject({ priceType: "UNAVAILABLE", dataMode: "RECORDED_SNAPSHOT" });
+    });
+
+    it("returns UNAVAILABLE with RECORDED_SNAPSHOT for an invalid body or a non-200 status", async () => {
+      for (const entry of [
+        recorded(200, "<html>"),
+        recorded(200, JSON.stringify({ c: 0, t: 0 })),
+        recorded(429, aaplJson.body),
+      ]) {
+        const provider = createFinnhubReferenceProvider({
+          apiKey: null,
+          fetchImpl: fakeFetch(500, ""),
+          snapshots: storeWith(entry),
+          now: () => NOW,
+        });
+        const snap = await provider.getRecordedReferencePrice("AAPL", { phase: "REGULAR" });
+        expect(snap).toMatchObject({
+          priceUsd: null,
+          priceType: "UNAVAILABLE",
+          dataMode: "RECORDED_SNAPSHOT",
+          fetchedAt: recordedAt,
+        });
+      }
+    });
   });
 
   it("keeps the token out of the URL and sends it in the header", async () => {

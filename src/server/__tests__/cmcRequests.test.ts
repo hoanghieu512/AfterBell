@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCmcRequests, toRecordedSnapshot, type CapturedCall } from "../cmcRequests";
+import { buildCmcRequests, toRecordedFinnhubQuote, toRecordedSnapshot, type CapturedCall } from "../cmcRequests";
 
 const FAKE_KEY = "fake-cmc-key-0000";
 
@@ -62,5 +62,62 @@ describe("toRecordedSnapshot", () => {
   it("accepts error_code as the string 0 and as the number 0", () => {
     expect(toRecordedSnapshot({ ...call, body: '{"status":{"error_code":"0"}}' })).not.toBeNull();
     expect(toRecordedSnapshot({ ...call, body: '{"status":{"error_code":0}}' })).not.toBeNull();
+  });
+});
+
+describe("toRecordedFinnhubQuote", () => {
+  const FINNHUB_FAKE_KEY = "fake-finnhub-key-0000";
+  const call: CapturedCall = {
+    name: "api_v1_quote__symbol-AAPL",
+    url: "https://finnhub.io/api/v1/quote?symbol=AAPL",
+    status: 200,
+    fetchedAt: "2026-12-03T16:21:35.000Z",
+    ms: 200,
+    body: '{"c":345,"t":1796314890}',
+    apiKey: FINNHUB_FAKE_KEY,
+  };
+
+  it("keeps a valid quote and its meta", () => {
+    expect(toRecordedFinnhubQuote(call)).toEqual({
+      meta: {
+        name: call.name,
+        url: call.url,
+        status: 200,
+        fetchedAt: call.fetchedAt,
+        ms: 200,
+      },
+      body: call.body,
+    });
+  });
+
+  it("redacts every occurrence of the key in the body and the url", () => {
+    const snap = toRecordedFinnhubQuote({
+      ...call,
+      url: `${call.url}&k=${FINNHUB_FAKE_KEY}`,
+      body: `{"c":345,"t":1796314890,"a":"${FINNHUB_FAKE_KEY}","b":"${FINNHUB_FAKE_KEY}"}`,
+    });
+    expect(snap).not.toBeNull();
+    expect(snap?.body).not.toContain(FINNHUB_FAKE_KEY);
+    expect(snap?.meta.url).not.toContain(FINNHUB_FAKE_KEY);
+    expect(snap?.body.split("<REDACTED>")).toHaveLength(3);
+  });
+
+  it("refuses a non-200 status", () => {
+    expect(toRecordedFinnhubQuote({ ...call, status: 429 })).toBeNull();
+  });
+
+  it("refuses a body where c or t is missing or zero", () => {
+    for (const body of [
+      '{"t":1796314890}',
+      '{"c":345}',
+      '{"c":0,"t":1796314890}',
+      '{"c":345,"t":0}',
+      '{"c":0,"t":0}',
+      '{"c":"345","t":1796314890}',
+      "<html>",
+      "null",
+    ]) {
+      expect(toRecordedFinnhubQuote({ ...call, body })).toBeNull();
+    }
   });
 });

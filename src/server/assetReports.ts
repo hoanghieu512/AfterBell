@@ -30,7 +30,14 @@ export type AssetRow = {
 
 export type AssetsResponse = {
   generatedAt: string;
+  /** Live market session at `generatedAt`. */
   session: MarketSession;
+  /** Instant the risk evaluation refers to: the capture time in replay, else `generatedAt`. */
+  evaluatedAt: string;
+  /** Market session at `evaluatedAt`. */
+  evaluatedSession: MarketSession;
+  /** Set when recorded CMC and Finnhub responses are replayed; `capturedAt` is the ISO capture time. */
+  replay: { capturedAt: string } | null;
   cmcDataMode: "auto" | "live" | "snapshot";
   rows: AssetRow[];
   telemetry: EndpointTelemetry[];
@@ -42,6 +49,8 @@ export type AssetReportDeps = {
   env: ServerEnv;
   cmc: CmcClient;
   finnhub: FinnhubReferenceProvider;
+  /** CMC client in `snapshot` mode over the same store; used to complete a replay with recorded data. */
+  cmcReplay?: CmcClient;
   /** Epoch milliseconds when the URL was cached, or null. Used only to show cache age in telemetry. */
   cachedAt?: (url: string) => number | null;
 };
@@ -106,11 +115,27 @@ function formatUtcMinute(iso: string): string {
   return `${d.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
-/** Builds the notice shown when any CMC data came from recorded snapshots, or null. */
-function buildSnapshotNotice(results: ProviderResult<unknown>[]): string | null {
+/** Builds the notice shown in replay mode. */
+function buildReplayNotice(replayAtIso: string): string {
+  return `Live CMC Startup-tier access ended at submission close (09 Dec 2026 23:59 UTC). Replaying recorded real API responses from CoinMarketCap and Finnhub captured ${formatUtcMinute(replayAtIso)}; prices, session and signals are evaluated as of that moment.`;
+}
+
+/** True when the result is a successful recorded snapshot. */
+function isRecorded(result: ProviderResult<unknown>): boolean {
+  return result.ok && result.dataMode === "RECORDED_SNAPSHOT";
+}
+
+/**
+ * Returns the capture time of the replay: the quotes time when it is recorded,
+ * else the earliest recorded CMC time, else null when no recorded result has a valid time.
+ */
+function pickReplayAt(quotes: ProviderResult<unknown>, pools: ProviderResult<unknown>[]): string | null {
+  if (quotes.ok && quotes.dataMode === "RECORDED_SNAPSHOT" && !Number.isNaN(Date.parse(quotes.fetchedAt))) {
+    return quotes.fetchedAt;
+  }
   let earliest: number | null = null;
-  let earliestIso = "";
-  for (const r of results) {
+  let earliestIso: string | null = null;
+  for (const r of [quotes, ...pools]) {
     if (!r.ok || r.dataMode !== "RECORDED_SNAPSHOT") continue;
     const t = Date.parse(r.fetchedAt);
     if (Number.isNaN(t)) continue;
@@ -119,12 +144,7 @@ function buildSnapshotNotice(results: ProviderResult<unknown>[]): string | null 
       earliestIso = r.fetchedAt;
     }
   }
-  if (earliest === null) {
-    return results.some((r) => r.ok && r.dataMode === "RECORDED_SNAPSHOT")
-      ? "Live CMC Startup-tier access ended at submission close (09 Dec 2026 23:59 UTC). Showing recorded real API responses."
-      : null;
-  }
-  return `Live CMC Startup-tier access ended at submission close (09 Dec 2026 23:59 UTC). Showing recorded real API responses captured ${formatUtcMinute(earliestIso)}.`;
+  return earliestIso;
 }
 
 /** Builds the response for the given listings; the quotes call always covers every registry asset. */
@@ -148,12 +168,39 @@ async function buildFor(listings: Listing[], deps: AssetReportDeps): Promise<Ass
 
   const symbols = [...new Set(listings.map((l) => underlyingOf(l).symbol))];
 
-  // Calls run in parallel; telemetry is assembled afterwards in call order.
-  const [quotes, pools, references] = await Promise.all([
+  // CMC calls run first and in parallel; they decide whether the response is a replay.
+  let [quotes, pools] = await Promise.all([
     deps.cmc.get(quotesReq.path, quotesReq.params),
     Promise.all(poolsReqs.map((r) => deps.cmc.get(r.path, r.params))),
-    Promise.all(symbols.map((s) => deps.finnhub.getReferencePrice(s, { phase: session.phase }))),
   ]);
+
+  let replayActive = quotes.ok && quotes.dataMode === "RECORDED_SNAPSHOT";
+  replayActive = replayActive || pools.some(isRecorded);
+  const replayClient = deps.cmcReplay;
+  if (replayActive && replayClient !== undefined) {
+    // Repeat every call that is not already a recorded snapshot, so one consistent recorded set is used.
+    [quotes, pools] = await Promise.all([
+      isRecorded(quotes) ? quotes : replayClient.get(quotesReq.path, quotesReq.params),
+      Promise.all(
+        poolsReqs.map((r, i) => {
+          const current = pools[i];
+          return current !== undefined && isRecorded(current) ? current : replayClient.get(r.path, r.params);
+        }),
+      ),
+    ]);
+  }
+
+  const replayAtIso = replayActive ? (pickReplayAt(quotes, pools) ?? nowIso) : null;
+  const evaluatedAt = replayAtIso === null ? now : new Date(replayAtIso);
+  const evaluatedSession = replayAtIso === null ? session : getMarketSession(evaluatedAt);
+
+  const references = await Promise.all(
+    symbols.map((s) =>
+      replayAtIso === null
+        ? deps.finnhub.getReferencePrice(s, { phase: session.phase })
+        : deps.finnhub.getRecordedReferencePrice(s, { phase: evaluatedSession.phase }),
+    ),
+  );
 
   const telemetry: EndpointTelemetry[] = [
     cmcTelemetry(CMC_QUOTES_PATH + " (all assets)", quotes, cacheAge(deps, cmcUrl(quotesReq.path, quotesReq.params))),
@@ -179,7 +226,7 @@ async function buildFor(listings: Listing[], deps: AssetReportDeps): Promise<Ass
         httpStatus: null,
         dataMode: ok ? ref.dataMode : null,
         fetchedAt: ok ? ref.fetchedAt : null,
-        cacheAgeSeconds: ok ? cacheAge(deps, finnhubUrl(symbol)) : null,
+        cacheAgeSeconds: ok && replayAtIso === null ? cacheAge(deps, finnhubUrl(symbol)) : null,
       };
     }),
   ];
@@ -199,13 +246,14 @@ async function buildFor(listings: Listing[], deps: AssetReportDeps): Promise<Ass
       onchainPrice = mapTokenPriceFromQuotes(quotes.data, underlying.rwaId, listing.cmcCryptoId, meta);
       aggregatePrice = mapAggregatePrice(quotes.data, underlying.rwaId, meta);
     } else {
-      const meta = { fetchedAt: nowIso, dataMode: "LIVE" as const };
+      const evaluatedIso = evaluatedAt.toISOString();
+      const meta = { fetchedAt: evaluatedIso, dataMode: "LIVE" as const };
       onchainPrice = {
         priceUsd: null,
         priceType: "ONCHAIN_TOKEN_PRICE",
         source: "CoinMarketCap RWA quotes",
         sourceTimestamp: null,
-        fetchedAt: nowIso,
+        fetchedAt: evaluatedIso,
         dataMode: "LIVE",
       };
       aggregatePrice = mapAggregatePrice(null, underlying.rwaId, meta);
@@ -227,11 +275,11 @@ async function buildFor(listings: Listing[], deps: AssetReportDeps): Promise<Ass
       onchainPrice,
       pools: poolSnapshots,
       session: {
-        phase: session.phase,
-        referencePolicy: session.referencePolicy,
-        lastRegularClose: session.lastRegularClose,
+        phase: evaluatedSession.phase,
+        referencePolicy: evaluatedSession.referencePolicy,
+        lastRegularClose: evaluatedSession.lastRegularClose,
       },
-      now,
+      now: evaluatedAt,
     });
     return { listing: listingFields, underlying: underlyingAsset, aggregatePrice, report };
   });
@@ -239,10 +287,13 @@ async function buildFor(listings: Listing[], deps: AssetReportDeps): Promise<Ass
   return {
     generatedAt: nowIso,
     session,
+    evaluatedAt: evaluatedAt.toISOString(),
+    evaluatedSession,
+    replay: replayAtIso === null ? null : { capturedAt: new Date(replayAtIso).toISOString() },
     cmcDataMode: deps.env.cmcDataMode,
     rows,
     telemetry,
-    snapshotNotice: buildSnapshotNotice([quotes, ...pools]),
+    snapshotNotice: replayAtIso === null ? null : buildReplayNotice(replayAtIso),
   };
 }
 

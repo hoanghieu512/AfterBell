@@ -65,6 +65,12 @@ export type MarketSessionJson = {
 export type AssetsResponseJson = {
   generatedAt: string;
   session: MarketSessionJson;
+  /** Instant prices, signals and the headline refer to. Equals `generatedAt` when the server omits it. */
+  evaluatedAt: string;
+  /** Market session at `evaluatedAt`. Equals `session` when the server omits it. */
+  evaluatedSession: MarketSessionJson;
+  /** Set when the payload replays a recording. Null for a live response or an older payload. */
+  replay: { capturedAt: string } | null;
   rows: AssetRowJson[];
   telemetry: TelemetryJson[];
   snapshotNotice: string | null;

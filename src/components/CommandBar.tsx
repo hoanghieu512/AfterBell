@@ -8,6 +8,7 @@ export function CommandBar({
   nextPhase,
   countdown,
   dataMode,
+  replayBadge,
   bellAgo,
   staleClock,
 }: {
@@ -16,6 +17,7 @@ export function CommandBar({
   nextPhase: string | null;
   countdown: string | null;
   dataMode: "LIVE" | "RECORDED_SNAPSHOT";
+  replayBadge: string | null;
   bellAgo: string | null;
   staleClock: string | null;
 }) {
@@ -32,6 +34,8 @@ export function CommandBar({
       <div className="command-right">
         {staleClock !== null ? (
           <span className="mode mode-stale">{`STALE \u00B7 last ok ${staleClock}`}</span>
+        ) : replayBadge !== null ? (
+          <span className="mode mode-snapshot">{replayBadge}</span>
         ) : dataMode === "LIVE" ? (
           <span className="mode mode-live">
             <span className="dot dot-ok" aria-hidden="true" />

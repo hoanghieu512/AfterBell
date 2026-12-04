@@ -23,6 +23,13 @@ export function parseSession(value: unknown): MarketSessionJson | null {
   };
 }
 
+/** Reads `{ capturedAt }` or null. `undefined` means the field is present but not usable. */
+function parseReplay(value: unknown): { capturedAt: string } | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value) || typeof value.capturedAt !== "string") return undefined;
+  return { capturedAt: value.capturedAt };
+}
+
 /** Reads the assets JSON. Returns null when the top-level shape is not usable. */
 export function parseAssets(value: unknown): AssetsResponseJson | null {
   if (!isRecord(value)) return null;
@@ -32,9 +39,26 @@ export function parseAssets(value: unknown): AssetsResponseJson | null {
   if (session === null) return null;
   const notice = value.snapshotNotice;
   if (notice !== null && notice !== undefined && typeof notice !== "string") return null;
+
+  const evaluatedAt = value.evaluatedAt === undefined ? value.generatedAt : value.evaluatedAt;
+  if (typeof evaluatedAt !== "string") return null;
+
+  let evaluatedSession = session;
+  if (value.evaluatedSession !== undefined) {
+    const parsed = parseSession(value.evaluatedSession);
+    if (parsed === null) return null;
+    evaluatedSession = parsed;
+  }
+
+  const replay = parseReplay(value.replay);
+  if (replay === undefined) return null;
+
   return {
     generatedAt: value.generatedAt,
     session,
+    evaluatedAt,
+    evaluatedSession,
+    replay,
     rows: value.rows as AssetsResponseJson["rows"],
     telemetry: value.telemetry as AssetsResponseJson["telemetry"],
     snapshotNotice: typeof notice === "string" ? notice : null,

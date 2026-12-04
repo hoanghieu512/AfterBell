@@ -186,6 +186,18 @@ export function formatEtHms(iso: string | null): string {
   return `${parts.hour}:${parts.minute}:${parts.second} ET`;
 }
 
+const UTC_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+/** UTC date and minute as `09 Dec 13:00 UTC`. Null and invalid instants are N/A. */
+export function formatUtcShort(iso: string | null): string {
+  if (iso === null) return "N/A";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "N/A";
+  const month = UTC_MONTHS[date.getUTCMonth()];
+  if (month === undefined) return "N/A";
+  return `${pad2(date.getUTCDate())} ${month} ${pad2(date.getUTCHours())}:${pad2(date.getUTCMinutes())} UTC`;
+}
+
 /** Whole-unit age. Future instants clamp to 0s. */
 export function formatAge(iso: string | null, now: Date): string {
   if (iso === null) return "N/A";
@@ -407,6 +419,19 @@ export function headlineFor(rows: readonly HeadlineRow[], session: HeadlineSessi
   }
   const suffix = insufficient > 0 ? ` ${insufficient} with insufficient data.` : "";
   return `${sessionSentence(session, now)} ${comparison}${suffix}`;
+}
+
+/** Dashboard headline. Replay names `evaluatedAt`, then the summary for the evaluated session. */
+export function displayHeadline(
+  rows: readonly HeadlineRow[],
+  evaluatedSession: HeadlineSession,
+  evalNow: Date,
+  replay: { capturedAt: string } | null,
+  evaluatedAt: string,
+): string {
+  const body = headlineFor(rows, evaluatedSession, evalNow);
+  if (replay === null) return body;
+  return `Replay as of ${formatUtcShort(evaluatedAt)}: ${body}`;
 }
 
 /** Stale when the refresh failed, or when the last good payload is older than two poll intervals. */

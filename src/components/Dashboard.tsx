@@ -5,10 +5,11 @@ import {
   advanceNyClock,
   countOverview,
   dataModeOf,
+  displayHeadline,
   formatCountdown,
   formatEtHms,
   formatSince,
-  headlineFor,
+  formatUtcShort,
   sortRows,
   staleState,
 } from "@/lib/ui/format";
@@ -166,6 +167,7 @@ export function Dashboard() {
   const anchor = sessionPoll.data !== null ? sessionPoll.receivedAt : assetsPoll.receivedAt;
   const elapsed = anchor === null || nowMs === null ? 0 : nowMs - anchor;
   const now = new Date(nowMs ?? anchor ?? Date.now());
+  const evalNow = assets.replay === null ? now : new Date(assets.evaluatedAt);
   const next = session.nextTransition;
   const countdown = next === null || Number.isNaN(Date.parse(next.at)) ? null : formatCountdown(Date.parse(next.at) - now.getTime());
   const overview = countOverview(assets.rows);
@@ -189,12 +191,17 @@ export function Dashboard() {
         nextPhase={next === null ? null : next.phase}
         countdown={countdown}
         dataMode={dataModeOf(assets.telemetry)}
+        replayBadge={
+          assets.replay === null ? null : `REPLAY \u00B7 captured ${formatUtcShort(assets.replay.capturedAt)}`
+        }
         bellAgo={bellAgo}
         staleClock={freshness.stale ? lastOkClock : null}
       />
       {assets.snapshotNotice !== null ? <div className="banner">{assets.snapshotNotice}</div> : null}
       {freshness.stale ? <div className="banner">{staleBanner}</div> : null}
-      <p className="headline">{headlineFor(assets.rows, session, now)}</p>
+      <p className="headline">
+        {displayHeadline(assets.rows, assets.evaluatedSession, evalNow, assets.replay, assets.evaluatedAt)}
+      </p>
       <section className="overview" aria-label="Overview">
         <div className="overview-cell">
           <div className="kicker">ASSETS MONITORED</div>
@@ -216,8 +223,8 @@ export function Dashboard() {
         </div>
       </section>
       <div className="workspace">
-        <RadarTable rows={sorted} selectedId={resolvedId} now={now} onSelect={setSelectedId} />
-        <DetailPanel row={selected} now={now} />
+        <RadarTable rows={sorted} selectedId={resolvedId} now={evalNow} onSelect={setSelectedId} />
+        <DetailPanel row={selected} now={evalNow} />
       </div>
       <TelemetryFooter
         telemetry={assets.telemetry}

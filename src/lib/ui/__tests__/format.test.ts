@@ -4,6 +4,7 @@ import {
   advanceNyClock,
   countOverview,
   dataModeOf,
+  displayHeadline,
   firstReportedPool,
   formatAge,
   formatCompactUsd,
@@ -13,6 +14,7 @@ import {
   formatSignedPct,
   formatSince,
   formatUsdPrice,
+  formatUtcShort,
   headlineFor,
   indicativeLiquidityLabel,
   indicativeLiquidityShare,
@@ -127,6 +129,19 @@ describe("formatEtHms", () => {
   });
 });
 
+describe("formatUtcShort", () => {
+  it("formats a UTC instant with a zero-padded day and clock", () => {
+    expect(formatUtcShort("2026-12-09T13:00:00.000Z")).toBe("09 Dec 13:00 UTC");
+    expect(formatUtcShort("2026-01-05T03:07:00.000Z")).toBe("05 Jan 03:07 UTC");
+  });
+
+  it("returns N/A for null and invalid instants", () => {
+    expect(formatUtcShort(null)).toBe("N/A");
+    expect(formatUtcShort("not-a-date")).toBe("N/A");
+    expect(formatUtcShort("")).toBe("N/A");
+  });
+});
+
 describe("formatAge", () => {
   it("uses the largest whole unit", () => {
     expect(formatAge("2026-12-03T11:59:48.000Z", NOW)).toBe("12s");
@@ -150,6 +165,13 @@ describe("formatAge", () => {
     expect(formatAge("nope", NOW)).toBe("N/A");
     expect(formatAge("", NOW)).toBe("N/A");
     expect(formatAge("2026-12-03T00:00:00.000Z", new Date(Number.NaN))).toBe("N/A");
+  });
+
+  it("ages a row from the evaluation clock, including 0s when the price matches it", () => {
+    const evalNow = new Date("2026-12-09T13:00:00.000Z");
+    expect(formatAge("2026-12-09T13:00:00.000Z", evalNow)).toBe("0s");
+    expect(formatAge("2026-12-09T12:59:30.000Z", evalNow)).toBe("30s");
+    expect(formatAge("2026-12-09T12:55:00.000Z", evalNow)).toBe("5m");
   });
 });
 
@@ -495,6 +517,32 @@ describe("headlineFor", () => {
     const rows = [headlineRow("NVDAon", "ALERT", -4.29, ["DISCOUNT"])];
     expect(headlineFor(rows, { phase: "WEEKEND", lastRegularClose: null }, later)).toBe(
       "NYSE closed. 1 of 1 tokens trade beyond the premium threshold vs the close; largest NVDAon -4.29%.",
+    );
+  });
+});
+
+describe("displayHeadline", () => {
+  const rows = [headlineRow("NVDAon", "ALERT", -4.29, ["DISCOUNT"])];
+
+  it("prefixes replay and uses the evaluated session", () => {
+    const evaluatedAt = "2026-12-09T22:30:00.000Z";
+    const evaluated = { phase: "AFTER_HOURS", lastRegularClose: "2026-12-09T21:00:00.000Z" };
+    const text = displayHeadline(
+      rows,
+      evaluated,
+      new Date(evaluatedAt),
+      { capturedAt: "2026-12-09T13:00:00.000Z" },
+      evaluatedAt,
+    );
+    expect(text).toBe(
+      "Replay as of 09 Dec 22:30 UTC: NYSE closed 1h 30m ago. 1 of 1 tokens trade beyond the premium threshold vs the Wed close; largest NVDAon -4.29%.",
+    );
+  });
+
+  it("leaves a live headline unprefixed", () => {
+    const session = { phase: "REGULAR", lastRegularClose: "2026-12-08T21:00:00.000Z" };
+    expect(displayHeadline(rows, session, new Date("2026-12-09T15:00:00.000Z"), null, "2026-12-09T15:00:00.000Z")).toBe(
+      "NYSE open. 1 of 1 tokens trade beyond the premium threshold vs live prices; largest NVDAon -4.29%.",
     );
   });
 });

@@ -19,6 +19,7 @@ export function parseSession(value: unknown): MarketSessionJson | null {
     nyDate: typeof value.nyDate === "string" ? value.nyDate : "",
     nyTime: value.nyTime,
     nextTransition: readNext(value.nextTransition),
+    lastRegularClose: typeof value.lastRegularClose === "string" ? value.lastRegularClose : null,
   };
 }
 

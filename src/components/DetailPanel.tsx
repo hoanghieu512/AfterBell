@@ -8,6 +8,8 @@ import {
   formatUsdPrice,
   indicativeLiquidityLabel,
   indicativeLiquidityShare,
+  priceTypeLabel,
+  referenceClock,
   shortMint,
 } from "@/lib/ui/format";
 import type { AssetRowJson } from "@/lib/ui/types";
@@ -32,7 +34,12 @@ function formatShare(share: number): string {
   return `${share.toFixed(2)}%`;
 }
 
-export function DetailPanel({ row }: { row: AssetRowJson | null }) {
+function chainLabel(chain: string): string {
+  if (chain.length === 0) return chain;
+  return chain.charAt(0).toUpperCase() + chain.slice(1).toLowerCase();
+}
+
+export function DetailPanel({ row, now }: { row: AssetRowJson | null; now: Date }) {
   const [amount, setAmount] = useState(5_000);
   if (row === null) {
     return (
@@ -62,7 +69,7 @@ export function DetailPanel({ row }: { row: AssetRowJson | null }) {
     <aside className="detail" aria-label="Asset detail">
       <h1 className="token-name">{row.listing.tokenName}</h1>
       <p>{row.listing.issuer}</p>
-      <p className="sub">{row.listing.chain}</p>
+      <p className="sub">{chainLabel(row.listing.chain)}</p>
       <p className="sub mint" title={row.listing.contractAddress}>
         {shortMint(row.listing.contractAddress)}
       </p>
@@ -73,10 +80,10 @@ export function DetailPanel({ row }: { row: AssetRowJson | null }) {
           <div>
             <div className="kicker">Reference</div>
             <div className="price-value">{formatUsdPrice(reference.priceUsd)}</div>
-            <div className="sub">{reference.priceType}</div>
+            <div className="sub">{priceTypeLabel(reference.priceType)}</div>
             <div className="sub">{reference.source}</div>
             <time className="sub" dateTime={reference.sourceTimestamp ?? undefined}>
-              {formatEt(reference.sourceTimestamp)}
+              {referenceClock(reference.priceType, reference.sourceTimestamp, now)}
             </time>
           </div>
           <div>
@@ -112,7 +119,7 @@ export function DetailPanel({ row }: { row: AssetRowJson | null }) {
       </section>
 
       <section className="block">
-        <h2>Pools</h2>
+        <h2>Pools (sorted by liquidity)</h2>
         {pools.length === 0 ? (
           <p className="sub">No pools reported.</p>
         ) : (

@@ -59,6 +59,7 @@ export type MarketSessionJson = {
   nyDate: string;
   nyTime: string;
   nextTransition: { phase: string; at: string } | null;
+  lastRegularClose: string | null;
 };
 
 export type AssetsResponseJson = {

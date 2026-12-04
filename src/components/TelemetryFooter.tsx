@@ -31,7 +31,7 @@ export function TelemetryFooter({
   sessionError: string | null;
 }) {
   return (
-    <footer className="footer" aria-live="polite">
+    <footer className="footer">
       {telemetry.map((entry, index) => {
         if (typeof entry?.provider !== "string" || typeof entry.endpoint !== "string") return null;
         return (

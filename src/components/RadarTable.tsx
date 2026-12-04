@@ -7,6 +7,7 @@ import {
   formatSignedPct,
   formatUsdPrice,
   referenceLabel,
+  totalVolume24h,
 } from "@/lib/ui/format";
 import type { AssetRowJson } from "@/lib/ui/types";
 
@@ -15,6 +16,13 @@ function riskClass(state: string): string {
   if (state === "WATCH") return "chip chip-watch";
   if (state === "ALERT") return "chip chip-alert";
   return "chip chip-insufficient";
+}
+
+function premiumClass(state: string): string {
+  if (state === "NORMAL") return "premium premium-normal";
+  if (state === "WATCH") return "premium premium-watch";
+  if (state === "ALERT") return "premium premium-alert";
+  return "premium premium-insufficient";
 }
 
 function severityClass(severity: string): string {
@@ -51,13 +59,13 @@ export function RadarTable({
       <table>
         <thead>
           <tr>
+            <th>STATE</th>
             <th>ASSET</th>
-            <th>ISSUER</th>
             <th className="numcol">REFERENCE</th>
             <th className="numcol">ON-CHAIN</th>
             <th className="numcol">PREMIUM / DISCOUNT</th>
-            <th className="numcol">LIQUIDITY</th>
-            <th className="numcol">24H VOLUME</th>
+            <th className="numcol">TOP POOL LIQ.</th>
+            <th className="numcol">24H VOL (ALL POOLS)</th>
             <th>SIGNALS</th>
           </tr>
         </thead>
@@ -82,14 +90,16 @@ export function RadarTable({
                 }}
               >
                 <td>
-                  <div className="symbol">{row.listing.tokenSymbol}</div>
-                  <div className="sub">{row.underlying.symbol}</div>
+                  <span className={riskClass(row.report.riskState)}>{row.report.riskState}</span>
                 </td>
-                <td>{row.listing.issuer}</td>
+                <td>
+                  <div className="symbol">{row.listing.tokenSymbol}</div>
+                  <div className="sub">{`${row.underlying.symbol} \u00B7 ${row.listing.issuer}`}</div>
+                </td>
                 <td className="numcol">
                   <div>{formatUsdPrice(row.report.referencePrice.priceUsd)}</div>
                   <div className="sub">
-                    {referenceLabel(row.report.referencePrice.priceType, row.report.referencePrice.sourceTimestamp)}
+                    {referenceLabel(row.report.referencePrice.priceType, row.report.referencePrice.sourceTimestamp, now)}
                   </div>
                 </td>
                 <td className="numcol">
@@ -97,19 +107,18 @@ export function RadarTable({
                   <div className="sub">{ageLine(row.report.onchainPrice.sourceTimestamp, now)}</div>
                 </td>
                 <td className="numcol">
-                  <div>{formatSignedPct(row.report.premiumPct)}</div>
+                  <div className={premiumClass(row.report.riskState)}>{formatSignedPct(row.report.premiumPct)}</div>
                   {row.report.premiumPct !== null && basis !== null ? <div className="sub">{basis}</div> : null}
                 </td>
                 <td className="numcol">
                   <div>{pool === null ? "N/A" : formatCompactUsd(pool.liquidityUsd)}</div>
                   {pool !== null ? <div className="sub">{pool.dexName ?? "n/a"}</div> : null}
                 </td>
-                <td className="numcol">{pool === null ? "N/A" : formatCompactUsd(pool.volume24hUsd)}</td>
+                <td className="numcol">{formatCompactUsd(totalVolume24h(row.report.pools ?? []))}</td>
                 <td className="signals-cell">
                   <div className="signals">
-                    <span className={riskClass(row.report.riskState)}>{row.report.riskState}</span>
                     {signals.map((signal, index) => (
-                      <span key={`${signal.code}-${index}`} className={severityClass(signal.severity)}>
+                      <span key={`${signal.code}-${index}`} className={severityClass(signal.severity)} title={signal.message}>
                         {signal.code}
                       </span>
                     ))}

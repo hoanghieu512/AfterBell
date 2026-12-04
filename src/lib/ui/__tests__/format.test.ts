@@ -11,13 +11,20 @@ import {
   formatEt,
   formatEtHms,
   formatSignedPct,
+  formatSince,
   formatUsdPrice,
+  headlineFor,
   indicativeLiquidityLabel,
   indicativeLiquidityShare,
+  phaseLabel,
+  priceTypeLabel,
+  referenceClock,
   referenceLabel,
   shortMint,
   sortRows,
+  staleState,
   telemetryStatusLabel,
+  totalVolume24h,
 } from "../format";
 
 const DOT = "\u00B7";
@@ -182,16 +189,30 @@ describe("advanceNyClock", () => {
 
 describe("referenceLabel", () => {
   it("names the reference kind and the New York time", () => {
-    expect(referenceLabel("LIVE_TRADFI", "2026-12-03T16:21:11.000Z")).toBe(`Live ${DOT} 11:21 ET`);
-    expect(referenceLabel("LAST_OFFICIAL_CLOSE", "2026-12-03T21:00:00.000Z")).toBe(`Last Close ${DOT} 16:00 ET`);
-    expect(referenceLabel("TOKENIZED_AGGREGATE", "2026-12-03T16:21:12.111Z")).toBe("Tokenized aggregate");
-    expect(referenceLabel("UNAVAILABLE", null)).toBe("Unavailable");
+    expect(referenceLabel("LIVE_TRADFI", "2026-12-03T16:21:11.000Z", NOW)).toBe(`Live ${DOT} 11:21 ET`);
+    expect(referenceLabel("LAST_OFFICIAL_CLOSE", "2026-12-03T21:00:00.000Z", NOW)).toBe(`Last Close ${DOT} 16:00 ET`);
+    expect(referenceLabel("TOKENIZED_AGGREGATE", "2026-12-03T16:21:12.111Z", NOW)).toBe("Tokenized aggregate");
+    expect(referenceLabel("UNAVAILABLE", null, NOW)).toBe("Unavailable");
   });
 
   it("keeps the kind when the timestamp is missing or the type is unknown", () => {
-    expect(referenceLabel("LIVE_TRADFI", null)).toBe(`Live ${DOT} N/A`);
-    expect(referenceLabel("LAST_OFFICIAL_CLOSE", "nope")).toBe(`Last Close ${DOT} N/A`);
-    expect(referenceLabel("ONCHAIN_TOKEN_PRICE", "2026-12-03T16:21:11.000Z")).toBe("Unavailable");
+    expect(referenceLabel("LIVE_TRADFI", null, NOW)).toBe(`Live ${DOT} N/A`);
+    expect(referenceLabel("LAST_OFFICIAL_CLOSE", "nope", NOW)).toBe(`Last Close ${DOT} N/A`);
+    expect(referenceLabel("ONCHAIN_TOKEN_PRICE", "2026-12-03T16:21:11.000Z", NOW)).toBe("Unavailable");
+  });
+
+  it("adds the weekday when the last close is a previous New York date, including across midnight", () => {
+    const close = "2026-12-03T21:00:00.000Z";
+    const sameDay = new Date("2026-12-04T04:30:00.000Z");
+    const afterMidnight = new Date("2026-12-04T05:01:00.000Z");
+    const nextAfternoon = new Date("2026-12-04T16:00:00.000Z");
+    expect(referenceLabel("LAST_OFFICIAL_CLOSE", close, sameDay)).toBe(`Last Close ${DOT} 16:00 ET`);
+    expect(referenceLabel("LAST_OFFICIAL_CLOSE", close, afterMidnight)).toBe(`Last Close ${DOT} Thu 16:00 ET`);
+    expect(referenceLabel("LAST_OFFICIAL_CLOSE", close, nextAfternoon)).toBe(`Last Close ${DOT} Thu 16:00 ET`);
+    expect(referenceClock("LAST_OFFICIAL_CLOSE", close, sameDay)).toBe("16:00 ET");
+    expect(referenceClock("LAST_OFFICIAL_CLOSE", close, afterMidnight)).toBe("Thu 16:00 ET");
+    expect(referenceLabel("LIVE_TRADFI", "2026-12-03T16:21:11.000Z", nextAfternoon)).toBe(`Live ${DOT} 11:21 ET`);
+    expect(referenceLabel("TOKENIZED_AGGREGATE", close, nextAfternoon)).toBe("Tokenized aggregate");
   });
 });
 
@@ -223,8 +244,8 @@ describe("indicativeLiquidityLabel", () => {
     expect(indicativeLiquidityLabel(0.99)).toBe("Small relative to the largest pool");
     expect(indicativeLiquidityLabel(1)).toBe("Material share of the largest pool");
     expect(indicativeLiquidityLabel(4.999)).toBe("Material share of the largest pool");
-    expect(indicativeLiquidityLabel(5)).toBe("Large share of the largest pool; expect significant price movement");
-    expect(indicativeLiquidityLabel(12)).toBe("Large share of the largest pool; expect significant price movement");
+    expect(indicativeLiquidityLabel(5)).toBe("Large share of the largest pool's liquidity");
+    expect(indicativeLiquidityLabel(12)).toBe("Large share of the largest pool's liquidity");
   });
 });
 
@@ -267,7 +288,7 @@ describe("countOverview", () => {
       row("s", "NORMAL", null, ["STALE_ONCHAIN_DATA"]),
       row("w2", "WATCH", 0.2, ["LOW_ACTIVITY"]),
     ];
-    expect(countOverview(rows)).toEqual({ monitored: 7, withWarnings: 3, staleOrInsufficient: 4 });
+    expect(countOverview(rows)).toEqual({ monitored: 7, alert: 1, watch: 2, staleOrInsufficient: 4 });
   });
 });
 
@@ -317,9 +338,9 @@ describe("assets sample", () => {
     const first = sample.rows[0];
     if (first === undefined) throw new Error("missing sample row");
     expect(sortRows(sample.rows).map((item) => item.listing.id)).toEqual(["NVDAon", "NVDAx", "AAPLx"]);
-    expect(countOverview(sample.rows)).toEqual({ monitored: 3, withWarnings: 1, staleOrInsufficient: 0 });
+    expect(countOverview(sample.rows)).toEqual({ monitored: 3, alert: 1, watch: 0, staleOrInsufficient: 0 });
     expect(dataModeOf(sample.telemetry)).toBe("LIVE");
-    expect(referenceLabel(first.report.referencePrice.priceType, first.report.referencePrice.sourceTimestamp)).toBe(
+    expect(referenceLabel(first.report.referencePrice.priceType, first.report.referencePrice.sourceTimestamp, NOW)).toBe(
       `Live ${DOT} 11:21 ET`,
     );
     expect(formatSignedPct(first.report.premiumPct)).toBe("+0.14%");
@@ -332,6 +353,149 @@ describe("assets sample", () => {
       index === 1 ? { ...entry, dataMode: "RECORDED_SNAPSHOT" } : entry,
     );
     expect(dataModeOf(flipped)).toBe("RECORDED_SNAPSHOT");
+  });
+});
+
+describe("totalVolume24h", () => {
+  it("sums finite non-negative volumes and ignores the rest", () => {
+    expect(totalVolume24h([])).toBeNull();
+    expect(totalVolume24h([{ volume24hUsd: null }, { volume24hUsd: Number.NaN }])).toBeNull();
+    expect(totalVolume24h([{ volume24hUsd: -5 }, { volume24hUsd: Number.POSITIVE_INFINITY }])).toBeNull();
+    expect(totalVolume24h([{ volume24hUsd: 0 }])).toBe(0);
+    expect(
+      totalVolume24h([
+        { volume24hUsd: 1.5 },
+        { volume24hUsd: 2.5 },
+        { volume24hUsd: null },
+        { volume24hUsd: -3 },
+        { volume24hUsd: Number.NaN },
+      ]),
+    ).toBe(4);
+  });
+});
+
+describe("staleState", () => {
+  const pollMs = 60_000;
+
+  it("is fresh at exactly two poll intervals and stale when older or when refresh failed", () => {
+    expect(staleState("2026-12-03T11:59:00.000Z", null, NOW, pollMs)).toEqual({ stale: false, reason: null });
+    expect(staleState("2026-12-03T11:58:00.000Z", null, NOW, pollMs)).toEqual({ stale: false, reason: null });
+    expect(staleState("2026-12-03T11:57:59.000Z", null, NOW, pollMs)).toEqual({ stale: true, reason: "age" });
+    expect(staleState("2026-12-03T11:59:30.000Z", "assets: HTTP 500", NOW, pollMs)).toEqual({
+      stale: true,
+      reason: "error",
+    });
+    expect(staleState(null, null, NOW, pollMs)).toEqual({ stale: false, reason: null });
+    expect(staleState(null, "assets: HTTP 500", NOW, pollMs)).toEqual({ stale: true, reason: "error" });
+    expect(staleState("nope", null, NOW, pollMs)).toEqual({ stale: false, reason: null });
+  });
+});
+
+describe("phaseLabel", () => {
+  it("maps each session phase and treats anything else as unknown", () => {
+    expect(phaseLabel("PRE_MARKET")).toBe("PRE-MARKET");
+    expect(phaseLabel("REGULAR")).toBe("REGULAR");
+    expect(phaseLabel("AFTER_HOURS")).toBe("AFTER-HOURS");
+    expect(phaseLabel("OVERNIGHT_CLOSED")).toBe("OVERNIGHT");
+    expect(phaseLabel("WEEKEND")).toBe("WEEKEND");
+    expect(phaseLabel("MARKET_HOLIDAY")).toBe("HOLIDAY");
+    expect(phaseLabel("LUNCH")).toBe("UNKNOWN");
+    expect(phaseLabel("")).toBe("UNKNOWN");
+  });
+});
+
+describe("priceTypeLabel", () => {
+  it("names each price type and treats anything else as unavailable", () => {
+    expect(priceTypeLabel("LIVE_TRADFI")).toBe("Live TradFi");
+    expect(priceTypeLabel("LAST_OFFICIAL_CLOSE")).toBe("Last official close");
+    expect(priceTypeLabel("TOKENIZED_AGGREGATE")).toBe("Tokenized aggregate");
+    expect(priceTypeLabel("ONCHAIN_TOKEN_PRICE")).toBe("On-chain token price");
+    expect(priceTypeLabel("UNAVAILABLE")).toBe("Unavailable");
+    expect(priceTypeLabel("OTHER")).toBe("Unavailable");
+  });
+});
+
+describe("formatSince", () => {
+  it("uses minutes, then hours and minutes, then days and hours", () => {
+    expect(formatSince(37 * 60_000)).toBe("37m");
+    expect(formatSince(30_000)).toBe("0m");
+    expect(formatSince(59 * 60_000 + 59_000)).toBe("59m");
+    expect(formatSince(60 * 60_000)).toBe("1h 00m");
+    expect(formatSince(60 * 60_000 + 5 * 60_000)).toBe("1h 05m");
+    expect(formatSince(12 * 3_600_000 + 57 * 60_000)).toBe("12h 57m");
+    expect(formatSince(47 * 3_600_000 + 59 * 60_000)).toBe("47h 59m");
+    expect(formatSince(48 * 3_600_000)).toBe("2d 0h");
+    expect(formatSince(2 * 24 * 3_600_000 + 13 * 3_600_000)).toBe("2d 13h");
+  });
+
+  it("returns 0m for negative and non-finite values", () => {
+    expect(formatSince(0)).toBe("0m");
+    expect(formatSince(-1)).toBe("0m");
+    expect(formatSince(Number.NaN)).toBe("0m");
+    expect(formatSince(Number.POSITIVE_INFINITY)).toBe("0m");
+    expect(formatSince(Number.NEGATIVE_INFINITY)).toBe("0m");
+  });
+});
+
+function headlineRow(symbol: string, riskState: string, premiumPct: number | null, signals: string[]) {
+  return {
+    listing: { tokenSymbol: symbol },
+    report: {
+      riskState,
+      premiumPct,
+      signals: signals.map((code) => ({ code })),
+    },
+  };
+}
+
+describe("headlineFor", () => {
+  const close = "2026-12-03T21:00:00.000Z";
+  const later = new Date("2026-12-04T09:57:00.000Z");
+  const flagged = [
+    headlineRow("AAPLx", "NORMAL", 0.1, []),
+    headlineRow("NVDAx", "WATCH", 1.2, ["PREMIUM"]),
+    headlineRow("NVDAon", "ALERT", -4.29, ["DISCOUNT"]),
+  ];
+
+  it("uses live prices while the regular session is open", () => {
+    expect(headlineFor(flagged, { phase: "REGULAR", lastRegularClose: close }, later)).toBe(
+      "NYSE open. 2 of 3 tokens trade beyond the premium threshold vs live prices; largest NVDAon -4.29%.",
+    );
+  });
+
+  it("names the close weekday and the largest flagged token after hours", () => {
+    expect(headlineFor(flagged, { phase: "AFTER_HOURS", lastRegularClose: close }, later)).toBe(
+      "NYSE closed 12h 57m ago. 2 of 3 tokens trade beyond the premium threshold vs the Thu close; largest NVDAon -4.29%.",
+    );
+  });
+
+  it("says every token is within the threshold when none are flagged", () => {
+    const calm = [
+      headlineRow("AAPLx", "NORMAL", 0.1, []),
+      headlineRow("NVDAx", "NORMAL", 0.2, ["THIN_LIQUIDITY"]),
+      headlineRow("NVDAon", "WATCH", 0.3, []),
+    ];
+    expect(headlineFor(calm, { phase: "AFTER_HOURS", lastRegularClose: close }, later)).toBe(
+      "NYSE closed 12h 57m ago. All 3 tokens are within the premium threshold vs the Thu close.",
+    );
+  });
+
+  it("appends the insufficient-data count", () => {
+    const mixed = [
+      headlineRow("AAPLx", "INSUFFICIENT_DATA", null, ["INSUFFICIENT_DATA"]),
+      headlineRow("NVDAx", "WATCH", 1.2, ["PREMIUM"]),
+      headlineRow("NVDAon", "ALERT", -4.29, ["DISCOUNT"]),
+    ];
+    expect(headlineFor(mixed, { phase: "AFTER_HOURS", lastRegularClose: close }, later)).toBe(
+      "NYSE closed 12h 57m ago. 2 of 3 tokens trade beyond the premium threshold vs the Thu close; largest NVDAon -4.29%. 1 with insufficient data.",
+    );
+  });
+
+  it("omits the age and the weekday when the last regular close is null", () => {
+    const rows = [headlineRow("NVDAon", "ALERT", -4.29, ["DISCOUNT"])];
+    expect(headlineFor(rows, { phase: "WEEKEND", lastRegularClose: null }, later)).toBe(
+      "NYSE closed. 1 of 1 tokens trade beyond the premium threshold vs the close; largest NVDAon -4.29%.",
+    );
   });
 });
 

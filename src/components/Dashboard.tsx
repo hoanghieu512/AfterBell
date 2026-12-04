@@ -1,7 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { advanceNyClock, countOverview, dataModeOf, formatCountdown, sortRows } from "@/lib/ui/format";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  advanceNyClock,
+  countOverview,
+  dataModeOf,
+  formatCountdown,
+  formatEtHms,
+  formatSince,
+  headlineFor,
+  sortRows,
+  staleState,
+} from "@/lib/ui/format";
 import { parseAssets, parseSession } from "@/lib/ui/parse";
 import type { AssetsResponseJson, MarketSessionJson } from "@/lib/ui/types";
 import { CommandBar } from "./CommandBar";
@@ -80,6 +90,9 @@ export function Dashboard() {
   const sessionPoll = usePolled<MarketSessionJson>("/api/market-session", parseSession, "market-session");
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [liveText, setLiveText] = useState("");
+  const [liveNonce, setLiveNonce] = useState(0);
+  const seen = useRef<{ error: string | null; states: Map<string, string> } | null>(null);
 
   useEffect(() => {
     setNowMs(Date.now());
@@ -87,14 +100,51 @@ export function Dashboard() {
     return () => window.clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    const error = assetsPoll.error;
+    const previous = seen.current;
+    const messages: string[] = [];
+    if (previous === null) {
+      if (error !== null) messages.push(error);
+    } else if (previous.error === null && error !== null) {
+      messages.push(error);
+    } else if (previous.error !== null && error === null) {
+      messages.push("Refresh recovered.");
+    } else if (previous.error !== null && error !== null && previous.error !== error) {
+      messages.push(error);
+    }
+
+    const states = new Map<string, string>();
+    for (const row of assetsPoll.data?.rows ?? []) {
+      const symbol = row.listing.tokenSymbol;
+      const state = row.report.riskState;
+      states.set(symbol, state);
+      if (previous !== null) {
+        const before = previous.states.get(symbol);
+        if (before !== undefined && before !== state) messages.push(`${symbol} state changed to ${state}`);
+      }
+    }
+    seen.current = { error, states };
+    if (messages.length > 0) {
+      setLiveText(messages.join(". "));
+      setLiveNonce((value) => value + 1);
+    }
+  }, [assetsPoll.data, assetsPoll.error]);
+
   const assets = assetsPoll.data;
   const sorted = useMemo(() => (assets === null ? [] : sortRows(assets.rows)), [assets]);
   const selected = sorted.find((row) => row.listing.id === selectedId) ?? sorted[0] ?? null;
   const resolvedId = selected === null ? null : selected.listing.id;
+  const liveRegion = (
+    <div className="sr-only" aria-live="polite">
+      <span key={liveNonce}>{liveText}</span>
+    </div>
+  );
 
   if (assets === null && assetsPoll.error === null) {
     return (
       <main className="status-screen">
+        {liveRegion}
         <p className="status-line">Loading market data...</p>
       </main>
     );
@@ -103,6 +153,7 @@ export function Dashboard() {
   if (assets === null) {
     return (
       <main className="status-screen">
+        {liveRegion}
         <p className="status-line">
           Market data unavailable
           <span className="status-error">{assetsPoll.error ?? "request failed"}</span>
@@ -118,25 +169,44 @@ export function Dashboard() {
   const next = session.nextTransition;
   const countdown = next === null || Number.isNaN(Date.parse(next.at)) ? null : formatCountdown(Date.parse(next.at) - now.getTime());
   const overview = countOverview(assets.rows);
+  const freshness = staleState(assets.generatedAt, assetsPoll.error, now, POLL_MS);
+  const lastOkClock = formatEtHms(assets.generatedAt);
+  const staleBanner =
+    freshness.reason === "error"
+      ? `Refresh failed: ${assetsPoll.error ?? "request failed"}. Showing data from ${lastOkClock}, retrying every 60s.`
+      : `No fresh data since ${lastOkClock}, retrying every 60s.`;
+  const bellAgo =
+    session.phase !== "REGULAR" && session.lastRegularClose !== null
+      ? formatSince(now.getTime() - Date.parse(session.lastRegularClose))
+      : null;
 
   return (
     <main className="screen">
+      {liveRegion}
       <CommandBar
         clock={advanceNyClock(session.nyTime, elapsed)}
         phase={session.phase}
         nextPhase={next === null ? null : next.phase}
         countdown={countdown}
         dataMode={dataModeOf(assets.telemetry)}
+        bellAgo={bellAgo}
+        staleClock={freshness.stale ? lastOkClock : null}
       />
       {assets.snapshotNotice !== null ? <div className="banner">{assets.snapshotNotice}</div> : null}
+      {freshness.stale ? <div className="banner">{staleBanner}</div> : null}
+      <p className="headline">{headlineFor(assets.rows, session, now)}</p>
       <section className="overview" aria-label="Overview">
         <div className="overview-cell">
           <div className="kicker">ASSETS MONITORED</div>
           <div className="overview-value">{overview.monitored}</div>
         </div>
         <div className="overview-cell">
-          <div className="kicker">WITH WARNINGS</div>
-          <div className={overview.withWarnings > 0 ? "overview-value warn-num" : "overview-value"}>{overview.withWarnings}</div>
+          <div className="kicker">ALERT</div>
+          <div className={overview.alert > 0 ? "overview-value alert-num" : "overview-value muted-num"}>{overview.alert}</div>
+        </div>
+        <div className="overview-cell">
+          <div className="kicker">WATCH</div>
+          <div className={overview.watch > 0 ? "overview-value warn-num" : "overview-value muted-num"}>{overview.watch}</div>
         </div>
         <div className="overview-cell">
           <div className="kicker">STALE / INSUFFICIENT</div>
@@ -147,7 +217,7 @@ export function Dashboard() {
       </section>
       <div className="workspace">
         <RadarTable rows={sorted} selectedId={resolvedId} now={now} onSelect={setSelectedId} />
-        <DetailPanel row={selected} />
+        <DetailPanel row={selected} now={now} />
       </div>
       <TelemetryFooter
         telemetry={assets.telemetry}

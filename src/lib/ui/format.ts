@@ -6,6 +6,14 @@ const ET_CLOCK = new Intl.DateTimeFormat("en-US", {
   second: "2-digit",
 });
 
+const ET_DAY = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York",
+  weekday: "short",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 const RISK_ORDER: Record<string, number> = {
   ALERT: 0,
   INSUFFICIENT_DATA: 1,
@@ -31,8 +39,28 @@ export type CountableRow = {
 
 export type OverviewCounts = {
   monitored: number;
-  withWarnings: number;
+  alert: number;
+  watch: number;
   staleOrInsufficient: number;
+};
+
+export type HeadlineRow = {
+  listing: { tokenSymbol: string };
+  report: {
+    premiumPct: number | null;
+    riskState: string;
+    signals?: readonly { code: string }[] | null;
+  };
+};
+
+export type HeadlineSession = {
+  phase: string;
+  lastRegularClose: string | null;
+};
+
+export type StaleState = {
+  stale: boolean;
+  reason: "error" | "age" | null;
 };
 
 export type TelemetryModeEntry = {
@@ -71,6 +99,39 @@ function etParts(date: Date): EtParts | null {
     minute: pad2(minuteNumber),
     second: pad2(secondNumber),
   };
+}
+
+type EtDay = { weekday: string; key: string };
+
+function etDay(date: Date): EtDay | null {
+  if (Number.isNaN(date.getTime())) return null;
+  const fields: Record<string, string> = {};
+  for (const part of ET_DAY.formatToParts(date)) {
+    if (part.type === "weekday" || part.type === "year" || part.type === "month" || part.type === "day") {
+      fields[part.type] = part.value;
+    }
+  }
+  const weekday = fields.weekday;
+  const year = fields.year;
+  const month = fields.month;
+  const day = fields.day;
+  if (weekday === undefined || year === undefined || month === undefined || day === undefined) return null;
+  return { weekday, key: `${year}-${month}-${day}` };
+}
+
+function etWeekdayName(iso: string | null): string | null {
+  if (iso === null) return null;
+  const day = etDay(new Date(iso));
+  return day === null ? null : day.weekday;
+}
+
+/** Short weekday of an instant when its New York calendar date differs from `now`. */
+function etWeekdayIfDifferent(iso: string | null, now: Date): string | null {
+  if (iso === null) return null;
+  const source = etDay(new Date(iso));
+  const current = etDay(now);
+  if (source === null || current === null || source.key === current.key) return null;
+  return source.weekday;
 }
 
 /** Two decimal USD, or N/A when the value is missing or not finite. */
@@ -140,6 +201,37 @@ export function formatAge(iso: string | null, now: Date): string {
   return `${Math.floor(hours / 24)}d`;
 }
 
+/** Elapsed time: minutes under an hour, hours and minutes under 48 hours, then days and hours. */
+export function formatSince(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "0m";
+  const totalMinutes = Math.floor(ms / 60_000);
+  if (totalMinutes < 60) return `${totalMinutes}m`;
+  const totalHours = Math.floor(ms / 3_600_000);
+  if (totalHours < 48) return `${totalHours}h ${pad2(totalMinutes % 60)}m`;
+  const days = Math.floor(totalHours / 24);
+  return `${days}d ${totalHours % 24}h`;
+}
+
+/** Human phase name for the command bar badge and the next-transition text. */
+export function phaseLabel(phase: string): string {
+  if (phase === "PRE_MARKET") return "PRE-MARKET";
+  if (phase === "REGULAR") return "REGULAR";
+  if (phase === "AFTER_HOURS") return "AFTER-HOURS";
+  if (phase === "OVERNIGHT_CLOSED") return "OVERNIGHT";
+  if (phase === "WEEKEND") return "WEEKEND";
+  if (phase === "MARKET_HOLIDAY") return "HOLIDAY";
+  return "UNKNOWN";
+}
+
+/** Human price-type name for the detail panel. Unknown types read as unavailable. */
+export function priceTypeLabel(t: string): string {
+  if (t === "LIVE_TRADFI") return "Live TradFi";
+  if (t === "LAST_OFFICIAL_CLOSE") return "Last official close";
+  if (t === "TOKENIZED_AGGREGATE") return "Tokenized aggregate";
+  if (t === "ONCHAIN_TOKEN_PRICE") return "On-chain token price";
+  return "Unavailable";
+}
+
 /** Countdown from milliseconds. Leading unit is unpadded; later units are two digits. */
 export function formatCountdown(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "0s";
@@ -174,12 +266,25 @@ export function advanceNyClock(nyTime: string, elapsedMs: number): string {
   return `${pad2(h)}:${pad2(m)}:${pad2(s)} ET`;
 }
 
+function lastCloseClock(sourceTimestamp: string | null, now: Date): string {
+  const clock = formatEt(sourceTimestamp);
+  const weekday = etWeekdayIfDifferent(sourceTimestamp, now);
+  if (weekday === null) return clock;
+  return `${weekday} ${clock}`;
+}
+
 /** Reference sub-label for the radar. Aggregate and unavailable prices have no clock time. */
-export function referenceLabel(priceType: string, sourceTimestamp: string | null): string {
+export function referenceLabel(priceType: string, sourceTimestamp: string | null, now: Date): string {
   if (priceType === "LIVE_TRADFI") return `Live \u00B7 ${formatEt(sourceTimestamp)}`;
-  if (priceType === "LAST_OFFICIAL_CLOSE") return `Last Close \u00B7 ${formatEt(sourceTimestamp)}`;
+  if (priceType === "LAST_OFFICIAL_CLOSE") return `Last Close \u00B7 ${lastCloseClock(sourceTimestamp, now)}`;
   if (priceType === "TOKENIZED_AGGREGATE") return "Tokenized aggregate";
   return "Unavailable";
+}
+
+/** Reference clock for the detail panel. Last official close adds the weekday on a different ET date. */
+export function referenceClock(priceType: string, sourceTimestamp: string | null, now: Date): string {
+  if (priceType === "LAST_OFFICIAL_CLOSE") return lastCloseClock(sourceTimestamp, now);
+  return formatEt(sourceTimestamp);
 }
 
 /** Order size as a percent of pool liquidity. Null when either side cannot support a ratio. */
@@ -194,7 +299,7 @@ export function indicativeLiquidityLabel(sharePct: number | null): string {
   if (sharePct === null || !Number.isFinite(sharePct)) return "No pool liquidity data";
   if (sharePct < 1) return "Small relative to the largest pool";
   if (sharePct < 5) return "Material share of the largest pool";
-  return "Large share of the largest pool; expect significant price movement";
+  return "Large share of the largest pool's liquidity";
 }
 
 function riskOrder(state: string): number {
@@ -224,18 +329,94 @@ export function sortRows<T extends SortableRow>(rows: readonly T[]): T[] {
     .map((entry) => entry.row);
 }
 
-/** Overview counts. A row can sit in both warning and stale buckets. */
+/** Overview counts. Alert and watch follow riskState. Stale can overlap either. */
 export function countOverview(rows: readonly CountableRow[]): OverviewCounts {
-  let withWarnings = 0;
+  let alert = 0;
+  let watch = 0;
   let staleOrInsufficient = 0;
   for (const row of rows) {
     const state = row.report.riskState;
     const signals = row.report.signals ?? [];
-    if (state === "WATCH" || state === "ALERT") withWarnings += 1;
+    if (state === "ALERT") alert += 1;
+    if (state === "WATCH") watch += 1;
     const staleSignal = signals.some((signal) => STALE_OR_INSUFFICIENT.has(signal.code));
     if (state === "INSUFFICIENT_DATA" || staleSignal) staleOrInsufficient += 1;
   }
-  return { monitored: rows.length, withWarnings, staleOrInsufficient };
+  return { monitored: rows.length, alert, watch, staleOrInsufficient };
+}
+
+function isPremiumSignal(code: string): boolean {
+  return code === "PREMIUM" || code === "DISCOUNT";
+}
+
+function sessionSentence(session: HeadlineSession, now: Date): string {
+  if (session.phase === "REGULAR") return "NYSE open.";
+  if (session.lastRegularClose === null) return "NYSE closed.";
+  const then = Date.parse(session.lastRegularClose);
+  const elapsed = Number.isNaN(then) || Number.isNaN(now.getTime()) ? Number.NaN : now.getTime() - then;
+  return `NYSE closed ${formatSince(elapsed)} ago.`;
+}
+
+function basisPhrase(session: HeadlineSession): string {
+  if (session.phase === "REGULAR") return "live prices";
+  const weekday = etWeekdayName(session.lastRegularClose);
+  if (weekday === null) return "the close";
+  return `the ${weekday} close`;
+}
+
+function largestFlagged(rows: readonly HeadlineRow[]): { count: number; largest: HeadlineRow | null } {
+  let count = 0;
+  let largest: HeadlineRow | null = null;
+  let largestAbs = 0;
+  let largestHasPremium = false;
+  for (const row of rows) {
+    const signals = row.report.signals ?? [];
+    if (!signals.some((signal) => isPremiumSignal(signal.code))) continue;
+    count += 1;
+    const premium = row.report.premiumPct;
+    const abs = premium !== null && Number.isFinite(premium) ? Math.abs(premium) : null;
+    if (largest === null) {
+      largest = row;
+      if (abs !== null) {
+        largestAbs = abs;
+        largestHasPremium = true;
+      }
+      continue;
+    }
+    if (abs === null) continue;
+    if (!largestHasPremium || abs > largestAbs) {
+      largest = row;
+      largestAbs = abs;
+      largestHasPremium = true;
+    }
+  }
+  return { count, largest };
+}
+
+/** One-line market summary: session age, premium threshold, then insufficient-data count. */
+export function headlineFor(rows: readonly HeadlineRow[], session: HeadlineSession, now: Date): string {
+  const basis = basisPhrase(session);
+  const { count, largest } = largestFlagged(rows);
+  const comparison =
+    count === 0 || largest === null
+      ? `All ${rows.length} tokens are within the premium threshold vs ${basis}.`
+      : `${count} of ${rows.length} tokens trade beyond the premium threshold vs ${basis}; largest ${largest.listing.tokenSymbol} ${formatSignedPct(largest.report.premiumPct)}.`;
+  let insufficient = 0;
+  for (const row of rows) {
+    if (row.report.riskState === "INSUFFICIENT_DATA") insufficient += 1;
+  }
+  const suffix = insufficient > 0 ? ` ${insufficient} with insufficient data.` : "";
+  return `${sessionSentence(session, now)} ${comparison}${suffix}`;
+}
+
+/** Stale when the refresh failed, or when the last good payload is older than two poll intervals. */
+export function staleState(lastOkAt: string | null, error: string | null, now: Date, pollMs: number): StaleState {
+  if (error !== null) return { stale: true, reason: "error" };
+  if (lastOkAt === null || !Number.isFinite(pollMs)) return { stale: false, reason: null };
+  const then = Date.parse(lastOkAt);
+  if (Number.isNaN(then) || Number.isNaN(now.getTime())) return { stale: false, reason: null };
+  if (now.getTime() - then > 2 * pollMs) return { stale: true, reason: "age" };
+  return { stale: false, reason: null };
 }
 
 /** LIVE unless any CoinMarketCap entry was served from a recorded snapshot. */
@@ -244,6 +425,19 @@ export function dataModeOf(telemetry: readonly TelemetryModeEntry[]): "LIVE" | "
     if (entry.provider === "CoinMarketCap" && entry.dataMode === "RECORDED_SNAPSHOT") return "RECORDED_SNAPSHOT";
   }
   return "LIVE";
+}
+
+/** Sum of finite non-negative 24h volumes. Null when no pool contributes a usable figure. */
+export function totalVolume24h(pools: readonly { volume24hUsd: number | null }[]): number | null {
+  let sum = 0;
+  let any = false;
+  for (const pool of pools) {
+    const volume = pool.volume24hUsd;
+    if (typeof volume !== "number" || !Number.isFinite(volume) || volume < 0) continue;
+    sum += volume;
+    any = true;
+  }
+  return any ? sum : null;
 }
 
 /** First pool in the given order with a finite liquidity figure. The API sorts nulls last. */

@@ -623,42 +623,59 @@ input {
   .radar .tag {
     white-space: normal;
     overflow-wrap: anywhere;
+    max-width: 100%;
+  }
+
+  .radar .signals {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .radar .signals > .chip,
+  .radar .signals > .tag {
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .radar th:nth-child(1) {
-    width: 15%;
-  }
-
-  .radar th:nth-child(2) {
-    width: 13%;
-  }
-
-  .radar th:nth-child(3) {
-    width: 15%;
-  }
-
-  .radar th:nth-child(4) {
     width: 10%;
   }
 
-  .radar th:nth-child(5) {
-    width: 12%;
+  .radar th:nth-child(2) {
+    width: 16%;
   }
 
-  .radar th:nth-child(6) {
+  .radar th:nth-child(3) {
+    width: 21%;
+  }
+
+  .radar th:nth-child(4) {
     width: 11%;
   }
 
+  .radar th:nth-child(5) {
+    width: 11%;
+  }
+
+  .radar th:nth-child(6) {
+    width: 10%;
+  }
+
   .radar th:nth-child(7) {
-    width: 12%;
+    width: 11%;
   }
 
   .radar th:nth-child(8) {
-    width: 12%;
+    width: 10%;
   }
 
   .signals-cell {
-    width: 12%;
+    width: 10%;
     min-width: 0;
   }
 }

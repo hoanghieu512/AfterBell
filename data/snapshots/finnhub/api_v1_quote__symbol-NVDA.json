@@ -1,0 +1,10 @@
+{
+ "meta": {
+  "name": "api_v1_quote__symbol-NVDA",
+  "url": "https://finnhub.io/api/v1/quote?symbol=NVDA",
+  "status": 200,
+  "fetchedAt": "2026-12-04T14:15:32.065Z",
+  "ms": 372
+ },
+ "body": "{\"c\":150.57,\"d\":-1.15,\"dp\":-0.758,\"h\":152.33,\"l\":146.1,\"o\":146.17,\"pc\":151.72,\"t\":1796331600}"
+}

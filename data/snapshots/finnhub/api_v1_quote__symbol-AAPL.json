@@ -1,0 +1,10 @@
+{
+ "meta": {
+  "name": "api_v1_quote__symbol-AAPL",
+  "url": "https://finnhub.io/api/v1/quote?symbol=AAPL",
+  "status": 200,
+  "fetchedAt": "2026-12-04T14:15:30.194Z",
+  "ms": 670
+ },
+ "body": "{\"c\":346.85,\"d\":-4.1,\"dp\":-1.1683,\"h\":349.485,\"l\":343.72,\"o\":349.485,\"pc\":350.95,\"t\":1796331600}"
+}

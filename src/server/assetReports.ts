@@ -32,7 +32,7 @@ export type AssetsResponse = {
   generatedAt: string;
   /** Live market session at `generatedAt`. */
   session: MarketSession;
-  /** Instant the risk evaluation refers to: the capture time in replay, else `generatedAt`. */
+  /** Instant the risk evaluation refers to: the latest recorded response used in replay, else `generatedAt`. */
   evaluatedAt: string;
   /** Market session at `evaluatedAt`. */
   evaluatedSession: MarketSession;
@@ -115,9 +115,15 @@ function formatUtcMinute(iso: string): string {
   return `${d.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
-/** Builds the notice shown in replay mode. */
-function buildReplayNotice(replayAtIso: string): string {
-  return `Live CMC Startup-tier access ended at submission close (09 Dec 2026 23:59 UTC). Replaying recorded real API responses from CoinMarketCap and Finnhub captured ${formatUtcMinute(replayAtIso)}; prices, session and signals are evaluated as of that moment.`;
+/** Builds the notice shown in replay mode from the earliest and latest recorded capture times used. */
+function buildReplayNotice(earliestIso: string, latestIso: string): string {
+  const spanMs = Math.max(0, Date.parse(latestIso) - Date.parse(earliestIso));
+  const spanSeconds = Math.max(1, Math.ceil(spanMs / 1000));
+  const when =
+    spanMs < 60_000
+      ? `captured ${formatUtcMinute(earliestIso)} within ${spanSeconds} s`
+      : `captured between ${formatUtcMinute(earliestIso)} and ${formatUtcMinute(latestIso)}`;
+  return `Live CMC Startup-tier access ended at submission close (09 Dec 2026 23:59 UTC). Replaying recorded real API responses from CoinMarketCap and Finnhub ${when}; prices, session and signals are evaluated as of the latest recorded response.`;
 }
 
 /** True when the result is a successful recorded snapshot. */
@@ -125,26 +131,40 @@ function isRecorded(result: ProviderResult<unknown>): boolean {
   return result.ok && result.dataMode === "RECORDED_SNAPSHOT";
 }
 
+/** Earliest and latest capture instants among the recorded results used in a replay. */
+type ReplaySpan = { earliest: string; latest: string };
+
 /**
- * Returns the capture time of the replay: the quotes time when it is recorded,
- * else the earliest recorded CMC time, else null when no recorded result has a valid time.
+ * Returns the earliest and latest `fetchedAt` among the given ISO strings, ignoring unparseable ones.
+ * Null when none parses.
  */
-function pickReplayAt(quotes: ProviderResult<unknown>, pools: ProviderResult<unknown>[]): string | null {
-  if (quotes.ok && quotes.dataMode === "RECORDED_SNAPSHOT" && !Number.isNaN(Date.parse(quotes.fetchedAt))) {
-    return quotes.fetchedAt;
-  }
-  let earliest: number | null = null;
-  let earliestIso: string | null = null;
-  for (const r of [quotes, ...pools]) {
-    if (!r.ok || r.dataMode !== "RECORDED_SNAPSHOT") continue;
-    const t = Date.parse(r.fetchedAt);
+function spanOf(times: readonly string[]): ReplaySpan | null {
+  let span: { e: number; l: number; eIso: string; lIso: string } | null = null;
+  for (const iso of times) {
+    const t = Date.parse(iso);
     if (Number.isNaN(t)) continue;
-    if (earliest === null || t < earliest) {
-      earliest = t;
-      earliestIso = r.fetchedAt;
+    if (span === null) span = { e: t, l: t, eIso: iso, lIso: iso };
+    else {
+      if (t < span.e) {
+        span.e = t;
+        span.eIso = iso;
+      }
+      if (t > span.l) {
+        span.l = t;
+        span.lIso = iso;
+      }
     }
   }
-  return earliestIso;
+  return span === null ? null : { earliest: span.eIso, latest: span.lIso };
+}
+
+/** Capture times of the recorded CMC results (quotes and pools) that were served from a snapshot. */
+function recordedCmcTimes(quotes: ProviderResult<unknown>, pools: ProviderResult<unknown>[]): string[] {
+  const times: string[] = [];
+  for (const r of [quotes, ...pools]) {
+    if (r.ok && r.dataMode === "RECORDED_SNAPSHOT") times.push(r.fetchedAt);
+  }
+  return times;
 }
 
 /** Builds the response for the given listings; the quotes call always covers every registry asset. */
@@ -190,7 +210,22 @@ async function buildFor(listings: Listing[], deps: AssetReportDeps): Promise<Ass
     ]);
   }
 
-  const replayAtIso = replayActive ? (pickReplayAt(quotes, pools) ?? nowIso) : null;
+  // In replay the evaluation instant is the latest recorded response used. The Finnhub mapping needs the
+  // session phase, which depends on that instant, so the recorded capture times are read first (the phase
+  // only changes `priceType`, never `fetchedAt`), then the references are mapped with the right phase.
+  const replayRun = replayActive;
+  let replaySpan: ReplaySpan | null = null;
+  if (replayRun) {
+    const probes = await Promise.all(
+      symbols.map((s) => deps.finnhub.getRecordedReferencePrice(s, { phase: session.phase })),
+    );
+    const times = recordedCmcTimes(quotes, pools);
+    for (const probe of probes) {
+      if (probe.priceType !== "UNAVAILABLE") times.push(probe.fetchedAt);
+    }
+    replaySpan = spanOf(times);
+  }
+  const replayAtIso = replayRun ? (replaySpan?.latest ?? nowIso) : null;
   const evaluatedAt = replayAtIso === null ? now : new Date(replayAtIso);
   const evaluatedSession = replayAtIso === null ? session : getMarketSession(evaluatedAt);
 
@@ -293,7 +328,10 @@ async function buildFor(listings: Listing[], deps: AssetReportDeps): Promise<Ass
     cmcDataMode: deps.env.cmcDataMode,
     rows,
     telemetry,
-    snapshotNotice: replayAtIso === null ? null : buildReplayNotice(replayAtIso),
+    snapshotNotice:
+      replayAtIso === null
+        ? null
+        : buildReplayNotice(replaySpan?.earliest ?? replayAtIso, replaySpan?.latest ?? replayAtIso),
   };
 }
 

@@ -123,12 +123,12 @@ What is recorded:
 
 - One file per CoinMarketCap request in `data/snapshots/cmc/`.
 - One Finnhub quote per underlying asset in `data/snapshots/finnhub/`.
-- The current set was captured on 04 Dec 2026 at 14:15 UTC. The final capture is planned before 09 Dec 2026 23:59 UTC.
+- The current set was captured on 04 Dec 2026 at 14:15 UTC. The requests run one after another, so the set spans a few seconds. The final capture is planned before 09 Dec 2026 23:59 UTC.
 
 How replay works:
 
 - When any CoinMarketCap response comes from a recorded snapshot, the app switches to replay. All CoinMarketCap calls are then served from the recorded set, and Finnhub quotes come from the recorded files.
-- The market session and the risk signals are evaluated as of the capture time, not the current time. Premiums and signals therefore describe the moment of capture instead of a page of stale-data warnings.
+- The market session and the risk signals are evaluated as of the latest recorded response in the set, not the current time. The set is captured over a few seconds, one request after another. Premiums and signals therefore describe the moment the capture finished instead of a page of stale-data warnings.
 - The API response carries `replay` (with `capturedAt`), `evaluatedAt` and `evaluatedSession`. `session` and `generatedAt` keep describing the live moment, so the clock in the top bar stays live.
 
 How the UI labels it:

@@ -208,9 +208,9 @@ describe("buildAssetReports", () => {
       expect(row.report.premiumPct).not.toBeNull();
     }
     expect(res.generatedAt).toBe(LATER.toISOString());
-    expect(res.evaluatedAt).toBe("2026-12-03T16:21:33.000Z");
+    expect(res.evaluatedAt).toBe("2026-12-03T16:21:35.000Z");
     expect(res.evaluatedSession.phase).toBe("REGULAR");
-    expect(res.replay).toEqual({ capturedAt: "2026-12-03T16:21:33.000Z" });
+    expect(res.replay).toEqual({ capturedAt: "2026-12-03T16:21:35.000Z" });
     const cmcEntries = res.telemetry.filter((t) => t.provider === "CoinMarketCap");
     expect(cmcEntries).toHaveLength(4);
     expect(cmcEntries.every((t) => t.ok && t.dataMode === "RECORDED_SNAPSHOT")).toBe(true);
@@ -226,7 +226,7 @@ describe("buildAssetReports", () => {
     }
     expect(finnhub.fetchImpl).not.toHaveBeenCalled();
     expect(res.snapshotNotice).toBe(
-      "Live CMC Startup-tier access ended at submission close (09 Dec 2026 23:59 UTC). Replaying recorded real API responses from CoinMarketCap and Finnhub captured 2026-12-03 16:21 UTC; prices, session and signals are evaluated as of that moment.",
+      "Live CMC Startup-tier access ended at submission close (09 Dec 2026 23:59 UTC). Replaying recorded real API responses from CoinMarketCap and Finnhub captured 2026-12-03 16:21 UTC within 2 s; prices, session and signals are evaluated as of the latest recorded response.",
     );
   });
 
@@ -252,7 +252,7 @@ describe("buildAssetReports", () => {
     expect(cmcEntries).toHaveLength(4);
     expect(cmcEntries.every((t) => t.ok && t.dataMode === "RECORDED_SNAPSHOT")).toBe(true);
     expect(cmcEntries.every((t) => t.fetchedAt === RECORDED_AT)).toBe(true);
-    expect(res.replay?.capturedAt).toBe("2026-12-03T16:21:33.000Z");
+    expect(res.replay?.capturedAt).toBe("2026-12-03T16:21:35.000Z");
   });
 
   it("gives NO_REFERENCE without throwing when the Finnhub recordings are missing", async () => {
@@ -280,8 +280,80 @@ describe("buildAssetReports", () => {
       cmc: restrictedCmc(store),
       finnhub: replayFinnhub(store, LATER).provider,
     });
-    expect(res?.replay?.capturedAt).toBe("2026-12-03T16:21:33.000Z");
+    expect(res?.replay?.capturedAt).toBe("2026-12-03T16:21:35.000Z");
     expect(res?.rows[0]?.report.premiumPct).not.toBeNull();
+  });
+});
+
+/** Builds a store with chosen recording times: quotes, one pools time per listing index, and Finnhub. */
+function timedStore(times: { quotes: string; pools: string[]; finnhub: string }): SnapshotStore {
+  const at = (body: string, fetchedAt: string): RecordedResponse => ({
+    meta: { url: "https://example.test/recorded", status: 200, fetchedAt },
+    body,
+  });
+  const entries: Record<string, RecordedResponse> = {
+    [snapshotKey(QUOTES_PATH, QUOTES_PARAMS)]: at(RECORDED_QUOTES_BODY, times.quotes),
+  };
+  LISTINGS.forEach((listing, i) => {
+    entries[snapshotKey(POOLS_PATH, poolsParams(listing.contractAddress))] = at(
+      listing.id === "AAPLx" ? poolsAFixture.body : EMPTY_POOLS_BODY,
+      times.pools[i] ?? times.quotes,
+    );
+  });
+  const epoch = Math.floor(Date.parse(times.quotes) / 1000);
+  entries[snapshotKey("/api/v1/quote", { symbol: "AAPL" })] = at(`{"c":345,"t":${epoch}}`, times.finnhub);
+  entries[snapshotKey("/api/v1/quote", { symbol: "NVDA" })] = at(`{"c":148.5,"t":${epoch}}`, times.finnhub);
+  return createMemorySnapshotStore(entries);
+}
+
+describe("replay evaluation instant", () => {
+  it("evaluates at the latest recorded response across quotes, pools and Finnhub", async () => {
+    const store = timedStore({
+      quotes: "2026-12-03T16:21:33Z",
+      pools: ["2026-12-03T16:21:37Z", "2026-12-03T16:21:40Z", "2026-12-03T16:21:37Z"],
+      finnhub: "2026-12-03T16:21:44Z",
+    });
+    const res = await buildAssetReports({
+      now: LATER,
+      env,
+      cmc: restrictedCmc(store),
+      finnhub: replayFinnhub(store, LATER).provider,
+    });
+    expect(res.evaluatedAt).toBe("2026-12-03T16:21:44.000Z");
+    expect(res.replay).toEqual({ capturedAt: "2026-12-03T16:21:44.000Z" });
+    expect(res.snapshotNotice).toContain("captured 2026-12-03 16:21 UTC within 11 s;");
+    expect(res.snapshotNotice).toContain("as of the latest recorded response.");
+  });
+
+  it("states the span with both minutes when the recordings are a minute or more apart", async () => {
+    const store = timedStore({
+      quotes: "2026-12-03T16:21:33Z",
+      pools: [],
+      finnhub: "2026-12-03T16:23:10Z",
+    });
+    const res = await buildAssetReports({
+      now: LATER,
+      env,
+      cmc: restrictedCmc(store),
+      finnhub: replayFinnhub(store, LATER).provider,
+    });
+    expect(res.snapshotNotice).toContain("captured between 2026-12-03 16:21 UTC and 2026-12-03 16:23 UTC;");
+  });
+
+  it("derives the session from the latest recording when it sits after a session boundary", async () => {
+    const store = timedStore({
+      quotes: "2026-12-03T14:29:55Z",
+      pools: [],
+      finnhub: "2026-12-03T14:30:05Z",
+    });
+    const res = await buildAssetReports({
+      now: LATER,
+      env,
+      cmc: restrictedCmc(store),
+      finnhub: replayFinnhub(store, LATER).provider,
+    });
+    expect(res.evaluatedAt).toBe("2026-12-03T14:30:05.000Z");
+    expect(res.evaluatedSession.phase).toBe("REGULAR");
   });
 });
 

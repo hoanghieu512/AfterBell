@@ -409,15 +409,26 @@ function largestFlagged(rows: readonly HeadlineRow[]): { count: number; largest:
 export function headlineFor(rows: readonly HeadlineRow[], session: HeadlineSession, now: Date): string {
   const basis = basisPhrase(session);
   const { count, largest } = largestFlagged(rows);
-  const comparison =
-    count === 0 || largest === null
-      ? `All ${rows.length} tokens are within the premium threshold vs ${basis}.`
-      : `${count} of ${rows.length} tokens trade beyond the premium threshold vs ${basis}; largest ${largest.listing.tokenSymbol} ${formatSignedPct(largest.report.premiumPct)}.`;
+  let comparable = 0;
   let insufficient = 0;
   for (const row of rows) {
+    if (isFiniteNumber(row.report.premiumPct)) comparable += 1;
     if (row.report.riskState === "INSUFFICIENT_DATA") insufficient += 1;
   }
-  const suffix = insufficient > 0 ? ` ${insufficient} with insufficient data.` : "";
+  const notComparable = rows.length - comparable;
+  let comparison: string;
+  if (count > 0 && largest !== null) {
+    comparison = `${count} of ${rows.length} tokens trade beyond the premium threshold vs ${basis}; largest ${largest.listing.tokenSymbol} ${formatSignedPct(largest.report.premiumPct)}.`;
+  } else if (comparable === 0) {
+    comparison = `No premium comparison is available vs ${basis}.`;
+  } else if (notComparable > 0) {
+    comparison = `${comparable} of ${rows.length} tokens are within the premium threshold vs ${basis}.`;
+  } else {
+    comparison = `All ${rows.length} tokens are within the premium threshold vs ${basis}.`;
+  }
+  let suffix = "";
+  if (notComparable > 0) suffix = ` ${notComparable} without a valid comparison.`;
+  else if (insufficient > 0) suffix = ` ${insufficient} with insufficient data.`;
   return `${sessionSentence(session, now)} ${comparison}${suffix}`;
 }
 

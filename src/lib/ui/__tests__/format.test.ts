@@ -502,14 +502,60 @@ describe("headlineFor", () => {
     );
   });
 
-  it("appends the insufficient-data count", () => {
+  it("appends the insufficient-data count when every row is comparable", () => {
+    const mixed = [
+      headlineRow("AAPLx", "INSUFFICIENT_DATA", 0.5, ["INSUFFICIENT_DATA"]),
+      headlineRow("NVDAx", "WATCH", 1.2, ["PREMIUM"]),
+      headlineRow("NVDAon", "ALERT", -4.29, ["DISCOUNT"]),
+    ];
+    expect(headlineFor(mixed, { phase: "AFTER_HOURS", lastRegularClose: close }, later)).toBe(
+      "NYSE closed 12h 57m ago. 2 of 3 tokens trade beyond the premium threshold vs the Thu close; largest NVDAon -4.29%. 1 with insufficient data.",
+    );
+  });
+
+  it("counts a flagged row beside a row without a premium as without a valid comparison", () => {
     const mixed = [
       headlineRow("AAPLx", "INSUFFICIENT_DATA", null, ["INSUFFICIENT_DATA"]),
       headlineRow("NVDAx", "WATCH", 1.2, ["PREMIUM"]),
       headlineRow("NVDAon", "ALERT", -4.29, ["DISCOUNT"]),
     ];
     expect(headlineFor(mixed, { phase: "AFTER_HOURS", lastRegularClose: close }, later)).toBe(
-      "NYSE closed 12h 57m ago. 2 of 3 tokens trade beyond the premium threshold vs the Thu close; largest NVDAon -4.29%. 1 with insufficient data.",
+      "NYSE closed 12h 57m ago. 2 of 3 tokens trade beyond the premium threshold vs the Thu close; largest NVDAon -4.29%. 1 without a valid comparison.",
+    );
+  });
+
+  it("does not claim all tokens are within the threshold when one premium is null", () => {
+    const rows = [
+      headlineRow("AAPLx", "INSUFFICIENT_DATA", null, ["NO_REFERENCE"]),
+      headlineRow("NVDAx", "NORMAL", 0.2, []),
+      headlineRow("NVDAon", "NORMAL", 0.3, []),
+    ];
+    expect(headlineFor(rows, { phase: "AFTER_HOURS", lastRegularClose: close }, later)).toBe(
+      "NYSE closed 12h 57m ago. 2 of 3 tokens are within the premium threshold vs the Thu close. 1 without a valid comparison.",
+    );
+  });
+
+  it("says no comparison is available when every premium is null", () => {
+    const rows = [
+      headlineRow("AAPLx", "INSUFFICIENT_DATA", null, []),
+      headlineRow("NVDAx", "INSUFFICIENT_DATA", Number.NaN, []),
+      headlineRow("NVDAon", "INSUFFICIENT_DATA", Number.POSITIVE_INFINITY, []),
+    ];
+    expect(headlineFor(rows, { phase: "AFTER_HOURS", lastRegularClose: close }, later)).toBe(
+      "NYSE closed 12h 57m ago. No premium comparison is available vs the Thu close. 3 without a valid comparison.",
+    );
+  });
+
+  it("says no comparison is available for zero rows", () => {
+    expect(headlineFor([], { phase: "AFTER_HOURS", lastRegularClose: close }, later)).toBe(
+      "NYSE closed 12h 57m ago. No premium comparison is available vs the Thu close.",
+    );
+  });
+
+  it("treats negative zero as comparable", () => {
+    const rows = [headlineRow("AAPLx", "NORMAL", -0, [])];
+    expect(headlineFor(rows, { phase: "REGULAR", lastRegularClose: close }, later)).toBe(
+      "NYSE open. All 1 tokens are within the premium threshold vs live prices.",
     );
   });
 

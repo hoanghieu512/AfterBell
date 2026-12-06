@@ -24,7 +24,15 @@ export function CommandBar({
   const nextText = nextPhase === null || countdown === null ? "next: n/a" : `next: ${phaseLabel(nextPhase)} in ${countdown}`;
   return (
     <header className="command">
-      <div className="brand">AFTERBELL // OFF-HOURS RWA MONITOR</div>
+      <div className="brand" aria-label="AfterBell, off-hours RWA monitor">
+        <span className="sr-only">AfterBell, off-hours RWA monitor</span>
+        <span className="brand-mark" aria-hidden="true">
+          AFTERBELL
+        </span>
+        <span className="brand-desc" aria-hidden="true">
+          OFF-HOURS RWA MONITOR
+        </span>
+      </div>
       <div className="command-center">
         <span className="clock">{clock}</span>
         <span className="phase">{phaseLabel(phase)}</span>

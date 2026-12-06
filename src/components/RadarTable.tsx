@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment } from "react";
 import {
   firstReportedPool,
   formatAge,
@@ -119,7 +120,13 @@ export function RadarTable({
                   <div className="signals">
                     {signals.map((signal, index) => (
                       <span key={`${signal.code}-${index}`} className={severityClass(signal.severity)} title={signal.message}>
-                        {signal.code}
+                        {signal.code.split("_").map((part, partIndex, parts) => (
+                          <Fragment key={`${signal.code}-${index}-${partIndex}`}>
+                            {part}
+                            {partIndex < parts.length - 1 ? "_" : null}
+                            {partIndex < parts.length - 1 ? <wbr /> : null}
+                          </Fragment>
+                        ))}
                       </span>
                     ))}
                   </div>

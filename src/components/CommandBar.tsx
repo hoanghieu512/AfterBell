@@ -1,12 +1,13 @@
 "use client";
 
-import { phaseLabel } from "@/lib/ui/format";
+import { nextPhaseText, phaseLabel } from "@/lib/ui/format";
 
 export function CommandBar({
   clock,
   phase,
   nextPhase,
-  countdown,
+  nextAt,
+  nowMs,
   dataMode,
   replayBadge,
   bellAgo,
@@ -15,13 +16,14 @@ export function CommandBar({
   clock: string;
   phase: string;
   nextPhase: string | null;
-  countdown: string | null;
+  nextAt: string | null;
+  nowMs: number;
   dataMode: "LIVE" | "RECORDED_SNAPSHOT";
   replayBadge: string | null;
   bellAgo: string | null;
   staleClock: string | null;
 }) {
-  const nextText = nextPhase === null || countdown === null ? "next: n/a" : `next: ${phaseLabel(nextPhase)} in ${countdown}`;
+  const nextText = nextPhaseText(nextPhase, nextAt, nowMs);
   return (
     <header className="command">
       <div className="brand" aria-label="AfterBell, off-hours RWA monitor">

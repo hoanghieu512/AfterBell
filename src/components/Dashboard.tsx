@@ -6,12 +6,12 @@ import {
   countOverview,
   dataModeOf,
   displayHeadline,
-  formatCountdown,
   formatEtHms,
   formatSince,
   formatUtcShort,
   sortRows,
   staleState,
+  transitionRefreshDelayMs,
 } from "@/lib/ui/format";
 import { parseAssets, parseSession } from "@/lib/ui/parse";
 import type { AssetsResponseJson, MarketSessionJson } from "@/lib/ui/types";
@@ -44,10 +44,20 @@ async function fetchJson(url: string, signal: AbortSignal): Promise<unknown> {
   return response.json() as Promise<unknown>;
 }
 
-function usePolled<T>(url: string, parse: (value: unknown) => T | null, label: string): Polled<T> {
+/**
+ * Polls `url` every POLL_MS. When `refreshAt` (an ISO instant) is near, one extra load runs shortly
+ * after it. The extra load has its own effect so a changing `refreshAt` never restarts the interval.
+ */
+function usePolled<T>(
+  url: string,
+  parse: (value: unknown) => T | null,
+  label: string,
+  refreshAt: string | null = null,
+): Polled<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [receivedAt, setReceivedAt] = useState<number | null>(null);
+  const loadRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -74,21 +84,39 @@ function usePolled<T>(url: string, parse: (value: unknown) => T | null, label: s
         });
     };
 
+    loadRef.current = load;
     load();
     const timer = window.setInterval(load, POLL_MS);
     return () => {
       active = false;
+      loadRef.current = null;
       controller.abort();
       window.clearInterval(timer);
     };
   }, [url, parse, label]);
 
+  useEffect(() => {
+    const delay = transitionRefreshDelayMs(refreshAt, Date.now());
+    if (delay === null) return undefined;
+    const timer = window.setTimeout(() => {
+      loadRef.current?.();
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [refreshAt]);
+
   return { data, error, receivedAt };
 }
 
 export function Dashboard() {
-  const assetsPoll = usePolled<AssetsResponseJson>("/api/assets", parseAssets, "assets");
-  const sessionPoll = usePolled<MarketSessionJson>("/api/market-session", parseSession, "market-session");
+  // The instant of the next phase change in the session in use. Both polls refetch just after it.
+  // It lives in state because the session in use depends on the data these polls return.
+  const [transitionAt, setTransitionAt] = useState<string | null>(null);
+  const assetsPoll = usePolled<AssetsResponseJson>("/api/assets", parseAssets, "assets", transitionAt);
+  const sessionPoll = usePolled<MarketSessionJson>("/api/market-session", parseSession, "market-session", transitionAt);
+  const nextAtIso = (sessionPoll.data ?? assetsPoll.data?.session ?? null)?.nextTransition?.at ?? null;
+  useEffect(() => {
+    setTransitionAt(nextAtIso);
+  }, [nextAtIso]);
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [liveText, setLiveText] = useState("");
@@ -169,7 +197,6 @@ export function Dashboard() {
   const now = new Date(nowMs ?? anchor ?? Date.now());
   const evalNow = assets.replay === null ? now : new Date(assets.evaluatedAt);
   const next = session.nextTransition;
-  const countdown = next === null || Number.isNaN(Date.parse(next.at)) ? null : formatCountdown(Date.parse(next.at) - now.getTime());
   const overview = countOverview(assets.rows);
   const freshness = staleState(assets.generatedAt, assetsPoll.error, now, POLL_MS);
   const lastOkClock = formatEtHms(assets.generatedAt);
@@ -189,7 +216,8 @@ export function Dashboard() {
         clock={advanceNyClock(session.nyTime, elapsed)}
         phase={session.phase}
         nextPhase={next === null ? null : next.phase}
-        countdown={countdown}
+        nextAt={next === null ? null : next.at}
+        nowMs={now.getTime()}
         dataMode={dataModeOf(assets.telemetry)}
         replayBadge={
           assets.replay === null ? null : `REPLAY \u00B7 captured ${formatUtcShort(assets.replay.capturedAt)}`

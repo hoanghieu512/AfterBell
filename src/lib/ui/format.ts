@@ -258,6 +258,39 @@ export function formatCountdown(ms: number): string {
   return `${seconds}s`;
 }
 
+/** Wait after a transition instant before refetching, so the server has crossed it. */
+export const TRANSITION_REFRESH_GRACE_MS = 1_500;
+
+/** Transitions further away than this are left to the regular poll. */
+export const TRANSITION_REFRESH_MAX_AHEAD_MS = 86_400_000;
+
+/**
+ * Delay in milliseconds until `TRANSITION_REFRESH_GRACE_MS` after the transition instant.
+ * Null when there is no usable instant, when it passed more than the grace ago, or when it is
+ * more than 24 hours ahead. The regular poll covers those cases.
+ */
+export function transitionRefreshDelayMs(nextAtIso: string | null, nowMs: number): number | null {
+  if (nextAtIso === null || !Number.isFinite(nowMs)) return null;
+  const at = Date.parse(nextAtIso);
+  if (Number.isNaN(at)) return null;
+  const untilTransition = at - nowMs;
+  if (untilTransition > TRANSITION_REFRESH_MAX_AHEAD_MS) return null;
+  const delay = untilTransition + TRANSITION_REFRESH_GRACE_MS;
+  if (delay < 0) return null;
+  return delay;
+}
+
+/** Command bar text for the next phase change. Once the instant has passed it waits for fresh data. */
+export function nextPhaseText(nextPhase: string | null, nextAtIso: string | null, nowMs: number): string {
+  if (nextPhase === null || nextAtIso === null || !Number.isFinite(nowMs)) return "next: n/a";
+  const at = Date.parse(nextAtIso);
+  if (Number.isNaN(at)) return "next: n/a";
+  const label = phaseLabel(nextPhase);
+  const remaining = at - nowMs;
+  if (remaining <= 0) return `${label} now \u00B7 updating`;
+  return `next: ${label} in ${formatCountdown(remaining)}`;
+}
+
 /** Advances an HH:MM:SS New York reading by elapsed milliseconds, wrapping at midnight. */
 export function advanceNyClock(nyTime: string, elapsedMs: number): string {
   const match = /^(\d{2}):(\d{2}):(\d{2})$/.exec(nyTime);

@@ -18,6 +18,7 @@ import {
   headlineFor,
   indicativeLiquidityLabel,
   indicativeLiquidityShare,
+  nextPhaseText,
   phaseLabel,
   priceTypeLabel,
   referenceClock,
@@ -27,6 +28,7 @@ import {
   staleState,
   telemetryStatusLabel,
   totalVolume24h,
+  transitionRefreshDelayMs,
 } from "../format";
 
 const DOT = "\u00B7";
@@ -605,5 +607,65 @@ describe("telemetryStatusLabel", () => {
   it("shows the numeric status when it is present", () => {
     expect(telemetryStatusLabel({ ok: true, httpStatus: 200, reason: null })).toBe("200");
     expect(telemetryStatusLabel({ ok: false, httpStatus: 429, reason: "rate_limited" })).toBe("429");
+  });
+});
+
+describe("transitionRefreshDelayMs", () => {
+  const at = "2026-12-03T14:30:00.000Z";
+  const atMs = Date.parse(at);
+
+  it("returns null when there is no transition or the instant cannot be parsed", () => {
+    expect(transitionRefreshDelayMs(null, atMs)).toBeNull();
+    expect(transitionRefreshDelayMs("not-a-date", atMs)).toBeNull();
+    expect(transitionRefreshDelayMs("", atMs)).toBeNull();
+    expect(transitionRefreshDelayMs(at, Number.NaN)).toBeNull();
+  });
+
+  it("waits until 1500 ms after a future transition", () => {
+    expect(transitionRefreshDelayMs(at, atMs - 60_000)).toBe(61_500);
+    expect(transitionRefreshDelayMs(at, atMs - 1)).toBe(1_501);
+    expect(transitionRefreshDelayMs(at, atMs)).toBe(1_500);
+  });
+
+  it("still fires shortly after a transition that passed within the grace", () => {
+    expect(transitionRefreshDelayMs(at, atMs + 1_000)).toBe(500);
+    expect(transitionRefreshDelayMs(at, atMs + 1_499)).toBe(1);
+    expect(transitionRefreshDelayMs(at, atMs + 1_500)).toBe(0);
+  });
+
+  it("returns null once the transition is more than 1500 ms in the past", () => {
+    expect(transitionRefreshDelayMs(at, atMs + 1_501)).toBeNull();
+    expect(transitionRefreshDelayMs(at, atMs + 3_600_000)).toBeNull();
+  });
+
+  it("returns null when the transition is more than 24 hours ahead", () => {
+    const day = 86_400_000;
+    expect(transitionRefreshDelayMs(at, atMs - day)).toBe(day + 1_500);
+    expect(transitionRefreshDelayMs(at, atMs - day - 1)).toBeNull();
+    expect(transitionRefreshDelayMs(at, atMs - 3 * day)).toBeNull();
+  });
+});
+
+describe("nextPhaseText", () => {
+  const at = "2026-12-03T14:30:00.000Z";
+  const atMs = Date.parse(at);
+
+  it("reads n/a when there is no usable transition", () => {
+    expect(nextPhaseText(null, null, atMs)).toBe("next: n/a");
+    expect(nextPhaseText("REGULAR", null, atMs)).toBe("next: n/a");
+    expect(nextPhaseText(null, at, atMs)).toBe("next: n/a");
+    expect(nextPhaseText("REGULAR", "not-a-date", atMs)).toBe("next: n/a");
+  });
+
+  it("shows the label and a countdown before the transition", () => {
+    expect(nextPhaseText("REGULAR", at, atMs - 249_000)).toBe("next: REGULAR in 4m 09s");
+    expect(nextPhaseText("AFTER_HOURS", at, atMs - 3_725_000)).toBe("next: AFTER-HOURS in 1h 02m 05s");
+    expect(nextPhaseText("REGULAR", at, atMs - 500)).toBe("next: REGULAR in 0s");
+  });
+
+  it("shows the new phase as updating once the instant has passed", () => {
+    expect(nextPhaseText("REGULAR", at, atMs)).toBe(`REGULAR now ${DOT} updating`);
+    expect(nextPhaseText("REGULAR", at, atMs + 20_000)).toBe(`REGULAR now ${DOT} updating`);
+    expect(nextPhaseText("OVERNIGHT_CLOSED", at, atMs + 1)).toBe(`OVERNIGHT now ${DOT} updating`);
   });
 });

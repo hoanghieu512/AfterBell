@@ -5,7 +5,7 @@
 AfterBell is an off-hours pricing and liquidity monitor for tokenized stocks on Solana. It shows the New York session clock, compares each token's on-chain price with a valid TradFi reference (live price during the regular session, last official close otherwise), and explains in plain signals whether the price gap and the pool liquidity look normal. Tokenized prices and DEX pool data come from the CoinMarketCap API. Track: Real World Assets.
 
 - Live demo: https://afterbell-monitor.vercel.app
-- Demo video: (link added before submission)
+- Demo video: https://youtu.be/V4_0tlNUIjU
 - X post: (link added before submission)
 
 ![AfterBell replaying data recorded on 04 Dec 2026 14:15 UTC, pre-market](docs/screenshots/dashboard-replay-premarket.png)

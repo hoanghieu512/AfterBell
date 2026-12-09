@@ -6,7 +6,7 @@ AfterBell is an off-hours pricing and liquidity monitor for tokenized stocks on 
 
 - Live demo: https://afterbell-monitor.vercel.app
 - Demo video: https://youtu.be/V4_0tlNUIjU
-- X post: (link added before submission)
+- X post: https://x.com/lavopavden/status/2130654809141494079
 
 ![AfterBell replaying data recorded on 04 Dec 2026 14:15 UTC, pre-market](docs/screenshots/dashboard-replay-premarket.png)
 
@@ -123,7 +123,7 @@ What is recorded:
 
 - One file per CoinMarketCap request in `data/snapshots/cmc/`.
 - One Finnhub quote per underlying asset in `data/snapshots/finnhub/`.
-- The current set was captured on 04 Dec 2026 at 14:15 UTC. The requests run one after another, so the set spans a few seconds. The final capture is planned before 09 Dec 2026 23:59 UTC.
+- The current set was captured on 04 Dec 2026 at 14:15 UTC. The requests run one after another, so the set spans a few seconds. This is the final set used during judging.
 
 How replay works:
 
